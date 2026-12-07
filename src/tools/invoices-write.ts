@@ -2,7 +2,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { guard } from './result.js';
-import { compact, gatedWrite, resolveTermOfPayment, resolveSingleLedger, writesEnabled, targetAdministration } from './write-helpers.js';
+import {
+  compact,
+  envInt,
+  gatedWrite,
+  resolveTermOfPayment,
+  resolveSingleLedger,
+  writesEnabled,
+  targetAdministration,
+} from './write-helpers.js';
 
 /**
  * Register sales-invoice (verkoopfactuur) write tools.
@@ -25,14 +33,6 @@ import { compact, gatedWrite, resolveTermOfPayment, resolveSingleLedger, writesE
  * with the debtor ledger. Without it the invoice stays a concept (not journaled,
  * no open post). Pass `process: false` to create a concept invoice instead.
  */
-
-/** Parse a positive integer from an environment variable, or undefined. */
-function envInt(name: string): number | undefined {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === '') return undefined;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
 
 export function registerInvoiceWriteTools(server: McpServer, client: EboekhoudenClient): void {
   server.registerTool(

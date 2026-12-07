@@ -122,7 +122,7 @@ If `whoami` returns your administration(s), you're ready.
 
 ---
 
-## Available tools (26)
+## Available tools (27)
 
 ### Auth & setup
 | Tool | Description |
@@ -163,6 +163,7 @@ If `whoami` returns your administration(s), you're ready.
 | `get_mutation` | Single mutation with booking lines. |
 | `get_outstanding_invoices` | Outstanding invoices (openstaande posten); requires `credDeb` = `D` (receivables) or `C` (payables). |
 | `create_purchase_mutation` | **Write.** Create a purchase invoice (inkoopfactuur). Gated behind `EBOEKHOUDEN_ALLOW_WRITES`; dry-run unless `confirm: true`. See [Writing data](#writing-data). |
+| `create_sales_mutation` | **Write.** Book a sales invoice made outside e-Boekhouden (e.g. in Milo) as a *Factuur verstuurd* mutation (type 2) — no invoicing module needed. Gated behind `EBOEKHOUDEN_ALLOW_WRITES`; dry-run unless `confirm: true`. See [Booking sales invoices from another system](#booking-sales-invoices-from-another-system). |
 | `create_payment` | **Write.** Register a payment against an invoice — purchase (sent, type 4) or sales (`direction: "received"`, type 3). Gated behind `EBOEKHOUDEN_ALLOW_WRITES`; dry-run unless `confirm: true`. See [Writing data](#writing-data). |
 | `create_money_spent` | **Write.** Book money spent directly from a bank/cash account (Geld uitgegeven, type 6) — expenses without a purchase invoice. Gated; dry-run unless `confirm: true`. See [Writing data](#writing-data). |
 | `create_money_received` | **Write.** Book money received into a bank/cash account (Geld ontvangen, type 5) — the mirror of `create_money_spent`, for income without a sales invoice or the receiving leg of an internal transfer. Gated; dry-run unless `confirm: true`. See [Writing data](#writing-data). |
@@ -190,7 +191,8 @@ List tools are auto-paginated (`limit`/`offset`) and accept a `maxItems` cap.
 
 The server is read-only out of the box. The write tools —
 `create_purchase_mutation` (purchase invoice / inkoopfactuur, `type: 1`),
-`create_payment` (payment against a purchase invoice, `type: 4`),
+`create_sales_mutation` (sales invoice made elsewhere, *Factuur verstuurd*, `type: 2`),
+`create_payment` (payment against a purchase or sales invoice, `type: 4` / `type: 3`),
 `create_money_spent` (expense paid directly, *Geld uitgegeven*, `type: 6`),
 `create_money_received` (income without an invoice, *Geld ontvangen*, `type: 5`),
 `create_sales_invoice` (verkoopfactuur via the invoicing module),
@@ -334,6 +336,45 @@ invoice stays a concept (not journaled, no open post). The debtor ledger is
 auto-resolved from the single `DEB` ledger, or set via `debtorLedgerId` /
 `EBOEKHOUDEN_DEBTOR_LEDGER_ID`. Pass `process: false` for a concept invoice.
 
+### Booking sales invoices from another system
+
+When you invoice outside e-Boekhouden — in Milo, say, or after cancelling the
+invoicing module — `create_sales_invoice` no longer applies: it creates the
+invoice *in* that module. `create_sales_mutation` instead records an invoice you
+have already issued as a bookkeeping entry of type 2 (*Factuur verstuurd*), the
+mirror of `create_purchase_mutation`. It becomes an open post that
+`create_payment` with `direction: "received"` settles by `invoiceNumber` +
+`relationId`, and shows up in `get_outstanding_invoices` with `credDeb: "D"`.
+
+- Top-level `ledgerId` is the **debtor account** (category `DEB`). Omit it to
+  use `EBOEKHOUDEN_DEBTOR_LEDGER_ID` (applied to the default administration
+  only), else the single `DEB` ledger.
+- Each row is a **revenue line** (e.g. 8000 Omzet) with a **sale** VAT code
+  (`HOOG_VERK_21`, `LAAG_VERK_9`, `VERL_VERK`, `BU_EU_VERK`, `GEEN`, …).
+  Purchase codes are refused at input; the API would answer them with `MUT_111`.
+  `BI_EU_VERK` (intra-EU goods, 0%) is accepted too, but unverified: the spec's
+  VAT table types it as a purchase code, most likely a documentation error.
+- With writes enabled, every call — the dry-run too — first checks that the
+  invoice number is not already booked as a sales invoice and that the ledgers
+  have the right category (debtor account `DEB`; rows never `FIN`/`CRED`/`DEB`,
+  `MUT_106`), and refuses with a clear error instead of booking.
+- `termOfPayment` comes from the relation when omitted (then 14 days), reported
+  as `termOfPaymentSource`.
+
+```jsonc
+// create_sales_mutation
+{
+  "relationId": 12345678,
+  "invoiceNumber": "F00042",       // the number as issued in Milo
+  "date": "2026-12-01",
+  "inExVat": "EX",
+  "rows": [
+    { "ledgerId": 22206462, "vatCode": "HOOG_VERK_21", "amount": 100.00, "description": "Consultancy" }
+  ]
+  // no "ledgerId" → debtor account resolved; no "confirm" → dry-run
+}
+```
+
 ### Creating ledger accounts
 
 `create_ledger` posts to `POST /v1/ledger` — useful when a cost account you need
@@ -350,9 +391,10 @@ does not exist yet (a new expense category, a new balance account).
 - `group` (max 50) must be an **existing** ledger group — an unknown group fails
   with `LEDG_012`.
 - Adding a second `DEB` or `CRED` ledger breaks the single-ledger auto-resolution
-  used by `create_payment` and `create_sales_invoice`; the tool warns about this
-  up front, and those calls then need an explicit `contraLedgerId` /
-  `debtorLedgerId`.
+  used by `create_payment`, `create_sales_invoice` and `create_sales_mutation`;
+  the tool warns about this up front, and those calls then need an explicit
+  `contraLedgerId` / `debtorLedgerId` / `ledgerId` (or
+  `EBOEKHOUDEN_DEBTOR_LEDGER_ID` for the two sales tools).
 - On success the API returns only the new **id** (`{ "id": 53487554 }`) — read
   the full record back with `get_ledger`.
 
@@ -400,7 +442,7 @@ src/
     relations-write.ts     # create_relation (gated write tool)
     write-helpers.ts       # shared write gate + body helpers
     mutations.ts           # get_mutation(s), outstanding invoices
-    mutations-write.ts     # create_purchase_mutation + create_payment + create_money_spent/received
+    mutations-write.ts     # create_purchase/sales_mutation + create_payment + create_money_spent/received
     invoices.ts            # get_invoice(s)
     invoices-write.ts      # create_sales_invoice (gated write tool)
     masterdata.ts          # products, product groups, cost centers, units
@@ -427,6 +469,8 @@ acquires/renews the session token and retries once on a 401.
   reports the target administration.
 - **v1.2** — `create_money_received` (*Geld ontvangen*, type 5), the mirror of
   `create_money_spent`; mutation rows validate `vatCode` against the API's enum.
+- **v1.3** — `create_sales_mutation` (*Factuur verstuurd*, type 2): book sales
+  invoices made outside e-Boekhouden, without the invoicing module.
 - **Planned** — the remaining write tools (products, cost centers), an
   `update_ledger` wrapper around `PATCH /v1/ledger/{id}`, and richer
   sales-invoice options (email/PDF, direct debit).

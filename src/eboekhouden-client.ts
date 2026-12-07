@@ -177,6 +177,8 @@ export class EboekhoudenClient {
   private readonly defaultAdministration: string;
   private readonly credentialsMap: Map<string, AdministrationCredentials>;
   private readonly sessionCache = new Map<string, CachedSession>();
+  /** In-flight session starts, so concurrent requests on a cold cache share one POST /v1/session. */
+  private readonly sessionStarts = new Map<string, Promise<string>>();
 
   constructor(defaultAdministration: string, credentialsMap?: Map<string, AdministrationCredentials>) {
     this.defaultAdministration = defaultAdministration;
@@ -236,9 +238,11 @@ export class EboekhoudenClient {
       if (incoming === undefined) {
         removed.push(name);
         this.sessionCache.delete(name);
+        this.sessionStarts.delete(name);
       } else if (incoming.apiToken !== previous.apiToken || incoming.source !== previous.source) {
         updated.push(name);
         this.sessionCache.delete(name);
+        this.sessionStarts.delete(name);
       }
     }
 
@@ -259,7 +263,7 @@ export class EboekhoudenClient {
   /**
    * Return a valid (non-expired) session token for the given administration,
    * starting a new session via `POST /v1/session` when the cache is cold or
-   * stale.
+   * stale. Concurrent callers share one in-flight session start.
    */
   async getSessionToken(administration?: string): Promise<string> {
     const name = this.resolveAdministration(administration);
@@ -276,7 +280,14 @@ export class EboekhoudenClient {
       return cached.token;
     }
 
-    return this.startSession(name, creds);
+    const pending = this.sessionStarts.get(name);
+    if (pending) return pending;
+
+    const start: Promise<string> = this.startSession(name, creds).finally(() => {
+      if (this.sessionStarts.get(name) === start) this.sessionStarts.delete(name);
+    });
+    this.sessionStarts.set(name, start);
+    return start;
   }
 
   /** Exchange the API token for a fresh session token and cache it. */
@@ -332,8 +343,10 @@ export class EboekhoudenClient {
     const { administration, method = 'GET', path, query, body } = options;
     const name = this.resolveAdministration(administration);
 
+    let usedToken: string | undefined;
     const send = async (): Promise<T> => {
       const token = await this.getSessionToken(name);
+      usedToken = token;
       const response = await axios.request<T>({
         method,
         url: `${EBOEKHOUDEN_BASE_URL}/${EBOEKHOUDEN_API_VERSION}${path}`,
@@ -353,8 +366,10 @@ export class EboekhoudenClient {
       return await send();
     } catch (err) {
       // A stale session yields 401; evict and retry once with a fresh session.
+      // Evict only the token that failed: a parallel request may already have
+      // replaced it, and dropping that fresh session would start yet another.
       if (axios.isAxiosError(err) && err.response?.status === 401) {
-        this.invalidateSession(name);
+        if (this.sessionCache.get(name)?.token === usedToken) this.invalidateSession(name);
         try {
           return await send();
         } catch (retryErr) {

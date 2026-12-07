@@ -3,8 +3,8 @@ import { ok, type ToolTextResult } from './result.js';
 
 /**
  * Shared helpers for the gated write tools (create_purchase_mutation,
- * create_payment, create_money_spent, create_money_received,
- * create_sales_invoice, create_relation, create_ledger).
+ * create_sales_mutation, create_payment, create_money_spent,
+ * create_money_received, create_sales_invoice, create_relation, create_ledger).
  * Keeping the safety posture (env gate + dry-run) in one place means every write
  * tool behaves identically and a change is made once.
  */
@@ -37,6 +37,23 @@ export function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {
  */
 export function targetAdministration(client: EboekhoudenClient, administration?: string): string {
   return administration || client.defaultAdministrationName || '(none configured)';
+}
+
+/**
+ * Whether a call targets the default administration. The EBOEKHOUDEN_*_ID
+ * environment ids are one global value each, so they can only belong to that
+ * administration; for any other one they must not be applied.
+ */
+export function targetsDefaultAdministration(client: EboekhoudenClient, administration?: string): boolean {
+  return !administration || administration === client.defaultAdministrationName;
+}
+
+/** Parse a positive integer from an environment variable, or undefined. */
+export function envInt(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
 /** Standard refusal message when writes are disabled. */

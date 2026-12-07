@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - Unreleased
+
+### Added
+
+- **`create_sales_mutation`** — book a sales invoice made outside e-Boekhouden
+  (e.g. in Milo) as a *Factuur verstuurd* mutation (type 2) via POST
+  /v1/mutation, the mirror of `create_purchase_mutation`. For administrations
+  without the invoicing module, where `create_sales_invoice` cannot be used. The
+  booking is an open post that `create_payment` (`direction: "received"`)
+  settles. The debtor `ledgerId` is optional (`EBOEKHOUDEN_DEBTOR_LEDGER_ID`,
+  else the single DEB ledger); `termOfPayment` comes from the relation, else 14
+  days, reported as `termOfPaymentSource`. Rows accept **sale** VAT codes only
+  (MUT_111). With writes enabled, every call — dry-run included — refuses an
+  invoice number already booked as a sales invoice, a non-DEB counter-account and
+  FIN/CRED/DEB row ledgers (MUT_106) before anything is sent.
+  Gated behind `EBOEKHOUDEN_ALLOW_WRITES`; dry-run unless `confirm: true`.
+
+### Changed
+
+- `create_ledger`'s DEB warning names `create_sales_mutation` as well, since it
+  relies on the same single-DEB-ledger resolution.
+- Concurrent requests on a cold or expired session now share one
+  `POST /v1/session` instead of each starting their own, and a 401 only evicts
+  the token that failed.
+
 ## [1.2.0] - 2026-10-30
 
 ### Added

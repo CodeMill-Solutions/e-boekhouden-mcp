@@ -9,6 +9,8 @@ import {
   resolveTermOfPayment,
   resolveSingleLedger,
   targetAdministration,
+  targetsDefaultAdministration,
+  envInt,
 } from './write-helpers.js';
 
 /**
@@ -24,6 +26,7 @@ import {
  */
 
 const PURCHASE_MUTATION_TYPE = 1; // Factuur ontvangen / invoice received
+const SALES_MUTATION_TYPE = 2; // Factuur verstuurd / invoice sent
 const PAYMENT_RECEIVED_TYPE = 3; // Factuurbetaling ontvangen / invoice payment received
 const PAYMENT_SENT_TYPE = 4; // Factuurbetaling verstuurd / invoice payment sent
 const MONEY_RECEIVED_TYPE = 5; // Geld ontvangen / money received
@@ -69,18 +72,52 @@ const VAT_CODES = [
   'GEEN',
 ] as const;
 
+type VatCode = (typeof VAT_CODES)[number];
+
+/**
+ * The sale-type subset of VAT_CODES, for a sales invoice (type 2), where a
+ * purchase code is rejected with MUT_111. Taken from the spec's NL VAT-code
+ * table (Type = Sale), plus GEEN (no type) and BI_EU_VERK: the table labels that
+ * one Purchase, which is most likely a documentation error (see VAT_CODES) —
+ * intra-EU goods deliveries are sales, so excluding it would block a legitimate
+ * invoice. Plain AFW is excluded: the table types it Purchase; the sale variant
+ * is AFW_VERK.
+ */
+const SALE_VAT_CODES = [
+  'HOOG_VERK_21',
+  'LAAG_VERK_9',
+  'VERL_VERK',
+  'VERL_VERK_L9',
+  'AFW_VERK',
+  'BU_EU_VERK',
+  'BI_EU_VERK',
+  'BI_EU_VERK_D',
+  'AFST_VERK',
+  'GEEN',
+] as const satisfies readonly VatCode[];
+
 /**
  * Row shape shared by every mutation body (mirrors `rows[]` in the spec). Only
- * the two hints differ per tool: what the row ledger represents and which VAT
- * codes fit the mutation type.
+ * the hints differ per tool — what the row ledger represents and which VAT codes
+ * fit the mutation type — plus, where the type allows only one family, the codes
+ * themselves.
  */
-function mutationRowSchema(ledgerHint: string, vatHint: string) {
+function mutationRowSchema(
+  ledgerHint: string,
+  vatHint: string,
+  vatCodes: readonly [VatCode, ...VatCode[]] = VAT_CODES,
+) {
   return z.object({
     ledgerId: z.number().int().describe(ledgerHint),
-    vatCode: z.enum(VAT_CODES).describe(vatHint),
+    vatCode: z.enum(vatCodes).describe(vatHint),
     amount: z.number().describe('Line amount, inclusive or exclusive of VAT per `inExVat`.'),
     description: z.string().optional().describe('Optional line description.'),
-    vatAmount: z.number().optional().describe('Explicit VAT amount; only used with divergent code AFW / AFW_VERK.'),
+    vatAmount: z
+      .number()
+      .optional()
+      .describe(
+        `Explicit VAT amount; only used with divergent code ${vatCodes.includes('AFW') ? 'AFW / AFW_VERK' : 'AFW_VERK'}.`,
+      ),
     costCenterId: z.number().int().optional().describe('Optional cost center id.'),
   });
 }
@@ -153,6 +190,76 @@ function registerMoneyMutationTool(server: McpServer, client: EboekhoudenClient,
         });
       }),
   );
+}
+
+/**
+ * Refuse a sales invoice whose number is already booked as a type-2 mutation.
+ * Own invoice numbers (F-numbers) run in one sequence, so a duplicate is a
+ * mistake whichever relation it was booked on. The API has MUT_019 ("Invoice
+ * number already exists") and MUT_020 ("Combination relation/invoice number
+ * already exists"), but which one type 2 triggers — and whether across relations —
+ * is undocumented; either way it would only surface after `confirm`, so we refuse
+ * up front. The list filter is the spec's default Equal match (`$filter-string`),
+ * so its result is used as-is rather than re-filtered client-side.
+ */
+async function assertSalesInvoiceNumberFree(
+  client: EboekhoudenClient,
+  administration: string | undefined,
+  invoiceNumber: string,
+): Promise<void> {
+  const existing = await client.paginate<{ id: number; date?: string }>('/mutation', {
+    administration,
+    query: { invoiceNumber, type: SALES_MUTATION_TYPE },
+  });
+  if (existing.length === 0) return;
+  const listed = existing.map((m) => `mutation ${m.id}${m.date ? ` (${m.date})` : ''}`).join(', ');
+  throw new Error(
+    `Invoice number "${invoiceNumber}" is already booked as a sales invoice: ${listed}. ` +
+      'Nothing was booked. Check get_mutation for the existing entry; use the next free number if this is a new invoice.',
+  );
+}
+
+/**
+ * Check ledger categories before booking, so a wrong ledger is refused up front
+ * rather than with a 400 after `confirm`: no row may sit on FIN/CRED/DEB (MUT_106,
+ * documented for types 1, 2, 5 and 6) and the counter-account must be a debtor
+ * ledger. For the latter the expected error is MUT_011 ("Ledger must be of
+ * category debtor"); the spec lists that code without tying it to a field or type.
+ */
+async function assertSalesLedgers(
+  client: EboekhoudenClient,
+  administration: string | undefined,
+  debtorLedgerId: number | undefined,
+  rowLedgerIds: number[],
+): Promise<void> {
+  const ids = [...new Set([...(debtorLedgerId === undefined ? [] : [debtorLedgerId]), ...rowLedgerIds])];
+  const ledgers = await Promise.all(
+    ids.map((id) =>
+      client.request<{ id: number; code?: string; description?: string; category?: string }>({
+        administration,
+        path: `/ledger/${id}`,
+      }),
+    ),
+  );
+  const byId = new Map(ledgers.map((l, i) => [ids[i]!, l]));
+  const label = (id: number) => {
+    const l = byId.get(id);
+    return `${l?.code ?? '?'} ${l?.description ?? ''} (id ${id}, category ${l?.category ?? '?'})`.replace(/\s+/g, ' ');
+  };
+
+  const problems: string[] = [];
+  if (debtorLedgerId !== undefined && byId.get(debtorLedgerId)?.category !== 'DEB') {
+    problems.push(
+      `The ledgerId ${label(debtorLedgerId)} is not a debtor ledger; it must be category DEB (the API is expected to reject it with MUT_011).`,
+    );
+  }
+  for (const id of new Set(rowLedgerIds)) {
+    const category = byId.get(id)?.category;
+    if (category === 'FIN' || category === 'CRED' || category === 'DEB') {
+      problems.push(`Row ledger ${label(id)} may not be FIN, CRED or DEB; use a revenue ledger (MUT_106).`);
+    }
+  }
+  if (problems.length > 0) throw new Error(`Nothing was booked. ${problems.join(' ')}`);
 }
 
 export function registerMutationWriteTools(server: McpServer, client: EboekhoudenClient): void {
@@ -232,6 +339,139 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
           type: PURCHASE_MUTATION_TYPE,
           date,
           ledgerId,
+          invoiceNumber,
+          description,
+          termOfPayment: term,
+          inExVat,
+          relationId,
+          paymentReference,
+          rows: rows.map((r) => compact(r)),
+        });
+        return gatedWrite({
+          confirm,
+          plannedKey: 'plannedMutation',
+          resultKey: 'mutation',
+          administration: targetAdministration(client, administration),
+          body,
+          extra: { termOfPaymentSource: source },
+          execute: () => client.request({ administration, method: 'POST', path: '/mutation', body }),
+        });
+      }),
+  );
+
+  server.registerTool(
+    'create_sales_mutation',
+    {
+      description:
+        'Book a sales invoice (verkoopfactuur) made OUTSIDE e-Boekhouden — e.g. in Milo — as a ' +
+        'bookkeeping mutation of type 2 (Factuur verstuurd) via POST /v1/mutation. The mirror of ' +
+        '`create_purchase_mutation`. Unlike `create_sales_invoice` it does not use the invoicing ' +
+        'module: it only records the invoice in the accounting, where it becomes an outstanding ' +
+        'receivable that `create_payment` (`direction: "received"`) can settle by `invoiceNumber` + ' +
+        '`relationId`. ' +
+        'WRITE TOOL — disabled unless the server has EBOEKHOUDEN_ALLOW_WRITES=true. ' +
+        'Dry-run by default: it only books when `confirm: true` is passed; otherwise it returns the ' +
+        'exact mutation body it would send so you can review it first. ' +
+        'The top-level `ledgerId` is the debtor counter-account (category DEB, e.g. "Debiteuren"); ' +
+        'when omitted it comes from EBOEKHOUDEN_DEBTOR_LEDGER_ID (default administration only), else ' +
+        'the single DEB ledger. ' +
+        'Each `rows` entry is a revenue line (category VW; never FIN/CRED/DEB, MUT_106) with a SALE ' +
+        'VAT code — purchase codes are refused (MUT_111). ' +
+        'If `termOfPayment` is omitted it is taken from the relation, else 14 days; see ' +
+        '`termOfPaymentSource`. ' +
+        'With writes enabled, every call (dry-run included) first checks that `invoiceNumber` is not ' +
+        'already booked as a sales invoice and that the ledgers have the right category, and refuses ' +
+        'with a clear error instead of booking.',
+      inputSchema: {
+        relationId: z.number().int().describe('Numeric id of the customer relation (use get_relations to look it up).'),
+        invoiceNumber: z
+          .string()
+          .trim()
+          .min(1)
+          .max(50)
+          .describe('Your own invoice number as issued (e.g. "F00085" from Milo). Must not be booked yet.'),
+        date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be ISO format YYYY-MM-DD.')
+          .describe('Invoice date in ISO format YYYY-MM-DD.'),
+        ledgerId: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            'Debtor counter-account ledger id (category DEB, e.g. Debiteuren). Omit to use ' +
+              'EBOEKHOUDEN_DEBTOR_LEDGER_ID, else the single DEB ledger.',
+          ),
+        inExVat: z
+          .enum(['IN', 'EX'])
+          .describe('Whether row `amount` values are inclusive ("IN") or exclusive ("EX") of VAT.'),
+        rows: z
+          .array(
+            mutationRowSchema(
+              `Revenue ledger id for this line (category VW, e.g. 8000 Omzet). ${ROW_LEDGER_RESTRICTION}`,
+              'Sale VAT code (HOOG_VERK_21, LAAG_VERK_9, VERL_VERK, BU_EU_VERK, GEEN, …). ' +
+                'Purchase codes are not accepted on a sales invoice (MUT_111).',
+              SALE_VAT_CODES,
+            ),
+          )
+          .min(1)
+          .describe('One or more revenue lines making up the invoice.'),
+        description: z.string().optional().describe('Optional mutation description.'),
+        termOfPayment: z
+          .number()
+          .int()
+          .optional()
+          .describe('Payment term in days. Omit to take it from the relation (else 14).'),
+        paymentReference: z.string().optional().describe('Optional payment reference (betalingskenmerk).'),
+        confirm: z
+          .boolean()
+          .optional()
+          .describe('Set true to actually book. When false/omitted, returns a dry-run preview only.'),
+        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+      },
+    },
+    async ({
+      relationId,
+      invoiceNumber,
+      date,
+      ledgerId,
+      inExVat,
+      rows,
+      description,
+      termOfPayment,
+      paymentReference,
+      confirm,
+      administration,
+    }) =>
+      guard(async () => {
+        const { term, source } = await resolveTermOfPayment(client, administration, relationId, termOfPayment, 14);
+
+        // The term lookup above always runs (as in create_purchase_mutation) so the
+        // preview shows the real term. The debtor lookup and pre-flight checks below
+        // run only when we'll actually write, so a blocked call does no more than that.
+        // The env id is one global value, so it only applies to the default administration.
+        const envDebtor = targetsDefaultAdministration(client, administration)
+          ? envInt('EBOEKHOUDEN_DEBTOR_LEDGER_ID')
+          : undefined;
+        let debtor = ledgerId ?? envDebtor;
+        if (writesEnabled()) {
+          const explicitDebtor = debtor;
+          if (debtor === undefined) debtor = await resolveSingleLedger(client, administration, 'DEB', 'debtor');
+          await Promise.all([
+            assertSalesInvoiceNumberFree(client, administration, invoiceNumber),
+            assertSalesLedgers(
+              client,
+              administration,
+              explicitDebtor,
+              rows.map((r) => r.ledgerId),
+            ),
+          ]);
+        }
+
+        const body = compact({
+          type: SALES_MUTATION_TYPE,
+          date,
+          ledgerId: debtor,
           invoiceNumber,
           description,
           termOfPayment: term,
