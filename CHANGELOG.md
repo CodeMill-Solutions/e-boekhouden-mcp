@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-08
 
 ### Added
 
@@ -27,7 +27,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   relies on the same single-DEB-ledger resolution.
 - Concurrent requests on a cold or expired session now share one
   `POST /v1/session` instead of each starting their own, and a 401 only evicts
-  the token that failed.
+  the token that failed. `invalidateSession` drops the in-flight start too, so a
+  caller arriving after an eviction does not join a start that began before it.
+- `create_sales_invoice` now reads `EBOEKHOUDEN_INVOICE_TEMPLATE_ID`,
+  `EBOEKHOUDEN_REVENUE_LEDGER_ID`, `EBOEKHOUDEN_DEFAULT_UNIT_ID` and
+  `EBOEKHOUDEN_DEBTOR_LEDGER_ID` for the **default administration only**, as
+  `create_sales_mutation` already did. Each is one global value, so it cannot
+  belong to a second administration; such a call now needs the ids passed
+  explicitly instead of silently booking against another administration's ledger.
+- Dependencies updated to a vulnerability-free set (`npm audit`: 0 findings,
+  was 12): `@modelcontextprotocol/sdk` 1.29 → 1.32, `axios` 1.16 → 1.22,
+  `dotenv` 16 → 18, `zod` 3.25 → 4.6, and for development `typescript` 5.9 → 7.0,
+  `prettier` 3.8 → 3.10, `tsx` 4.22 → 4.23, `@types/node` 22.19 → 22.20.
+  TypeScript 7 no longer picks up `@types/node` implicitly, so `tsconfig.json`
+  declares `"types": ["node"]`.
+- Dependabot keeps npm and GitHub Actions dependencies up to date weekly, with
+  minor and patch updates grouped into one pull request.
+- CI builds the package on Node 20, 22 and 24 for every pull request and push to
+  `main`, and starts the built server over stdio to check that it answers. The
+  npm publish workflow now uses trusted publishing (GitHub Actions OIDC) instead
+  of an `NPM_TOKEN` secret, which also gives the package provenance attestations.
 
 ## [1.2.0] - 2026-10-30
 
@@ -165,7 +184,8 @@ Initial read-only release built on the e-Boekhouden REST API
   `get_cost_centers`, `get_units`.
 - Standalone probe scripts: `npm run whoami`, `npm run list-administrations`.
 
-[Unreleased]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/CodeMill-Solutions/e-boekhouden-mcp/compare/v0.3.0...v1.0.0

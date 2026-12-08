@@ -10,6 +10,7 @@ import {
   resolveSingleLedger,
   writesEnabled,
   targetAdministration,
+  targetsDefaultAdministration,
 } from './write-helpers.js';
 
 /**
@@ -26,6 +27,9 @@ import {
  *   - EBOEKHOUDEN_REVENUE_LEDGER_ID    (item ledgerId)
  *   - EBOEKHOUDEN_DEFAULT_UNIT_ID      (item unitId, optional)
  *   - EBOEKHOUDEN_DEBTOR_LEDGER_ID     (debtor ledger for processing, optional)
+ * Each of these is a single global value, so it can only belong to the default
+ * administration; a call that targets another one ignores them (as
+ * `create_sales_mutation` does) and needs the ids passed explicitly.
  * A clear error is thrown when a required id is neither passed nor configured.
  *
  * By default the invoice is also processed into the accounting (the "Factuur
@@ -89,15 +93,21 @@ export function registerInvoiceWriteTools(server: McpServer, client: Eboekhouden
     },
     async ({ relationId, date, items, invoiceNumber, process, debtorLedgerId, templateId, termOfPayment, inExVat, reference, text, confirm, administration }) =>
       guard(async () => {
-        const tpl = templateId ?? envInt('EBOEKHOUDEN_INVOICE_TEMPLATE_ID');
+        // The EBOEKHOUDEN_*_ID defaults are one global value each, so they apply
+        // to the default administration only; another one needs them passed in.
+        const envId = targetsDefaultAdministration(client, administration)
+          ? envInt
+          : (): number | undefined => undefined;
+
+        const tpl = templateId ?? envId('EBOEKHOUDEN_INVOICE_TEMPLATE_ID');
         if (tpl === undefined) {
           throw new Error(
             'templateId is required: pass it or set EBOEKHOUDEN_INVOICE_TEMPLATE_ID. ' +
               'Invoice templates are administration-specific (see existing invoices for the id).',
           );
         }
-        const defRevenue = envInt('EBOEKHOUDEN_REVENUE_LEDGER_ID');
-        const defUnit = envInt('EBOEKHOUDEN_DEFAULT_UNIT_ID');
+        const defRevenue = envId('EBOEKHOUDEN_REVENUE_LEDGER_ID');
+        const defUnit = envId('EBOEKHOUDEN_DEFAULT_UNIT_ID');
 
         const mappedItems = items.map((it) => {
           const ledgerId = it.ledgerId ?? defRevenue;
@@ -124,7 +134,7 @@ export function registerInvoiceWriteTools(server: McpServer, client: Eboekhouden
         // when we'll actually write, to avoid a needless lookup on a blocked call.
         let mutation: Record<string, unknown> | undefined;
         if (process !== false) {
-          let debtor = debtorLedgerId ?? envInt('EBOEKHOUDEN_DEBTOR_LEDGER_ID');
+          let debtor = debtorLedgerId ?? envId('EBOEKHOUDEN_DEBTOR_LEDGER_ID');
           if (debtor === undefined && writesEnabled()) {
             debtor = await resolveSingleLedger(client, administration, 'DEB', 'debtor');
           }
