@@ -327,8 +327,15 @@ export class EboekhoudenClient {
    * - Without arguments: the entire session cache is cleared.
    */
   invalidateSession(administration?: string): void {
-    if (administration) this.sessionCache.delete(administration);
-    else this.sessionCache.clear();
+    // Drop the in-flight start too, so a caller arriving after the eviction does
+    // not join a session start that began before it and get the token back.
+    if (administration) {
+      this.sessionCache.delete(administration);
+      this.sessionStarts.delete(administration);
+    } else {
+      this.sessionCache.clear();
+      this.sessionStarts.clear();
+    }
   }
 
   // ── Core request ─────────────────────────────────────────────────────────

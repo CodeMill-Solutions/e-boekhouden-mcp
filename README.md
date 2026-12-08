@@ -327,7 +327,9 @@ EBOEKHOUDEN_DEBTOR_LEDGER_ID=22206453    # optional, e.g. 1300 Debiteuren
 
 A call that omits a required id without a configured default fails with a clear
 error telling you which id to supply. Find the ids via `get_invoice(s)` (template),
-`get_ledgers` (revenue/debtor) and `get_units`.
+`get_ledgers` (revenue/debtor) and `get_units`. Each of these is one global
+value, so it applies to the **default administration only**: a call that passes
+`administration` ignores them and needs the ids explicitly.
 
 By default the invoice is **processed into the accounting** (the "Factuur direct
 verwerken in de boekhouding" option): a `mutation` object with the debtor ledger
