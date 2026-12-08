@@ -31,7 +31,8 @@ const DEFAULT_CATEGORY: CreatableCategory = 'VW';
 
 /**
  * Warn when a new DEB/CRED ledger would break the single-ledger auto-resolution
- * that `create_payment` and `create_sales_invoice` rely on. Best-effort: the
+ * that `create_payment`, `create_sales_invoice` and `create_sales_mutation`
+ * rely on. Best-effort: the
  * lookup is skipped when writes are disabled (a blocked call should do no
  * needless requests) and a failed lookup still yields the generic warning.
  */
@@ -61,15 +62,17 @@ async function counterAccountWarning(
   }
 
   // Only create_payment resolves CRED (direction "sent"); DEB is resolved by
-  // create_payment (direction "received") and by create_sales_invoice.
+  // create_payment (direction "received"), create_sales_invoice and
+  // create_sales_mutation.
   const affected =
     category === 'CRED'
       ? 'create_payment (direction "sent") resolves it only when exactly one CRED ledger exists. With a ' +
         'second one that call fails (dry-runs included) until `contraLedgerId` is passed explicitly.'
-      : 'create_payment (direction "received") and create_sales_invoice resolve it only when exactly one ' +
-        'DEB ledger exists. With a second one those calls fail (dry-runs included) until the id is passed ' +
-        'explicitly (`contraLedgerId` on create_payment; `debtorLedgerId` or EBOEKHOUDEN_DEBTOR_LEDGER_ID ' +
-        'on create_sales_invoice).';
+      : 'create_payment (direction "received"), create_sales_invoice and create_sales_mutation resolve it ' +
+        'only when exactly one DEB ledger exists. With a second one those calls fail (dry-runs included) ' +
+        'until the id is passed explicitly (`contraLedgerId` on create_payment; `debtorLedgerId` on ' +
+        'create_sales_invoice; `ledgerId` on create_sales_mutation) or EBOEKHOUDEN_DEBTOR_LEDGER_ID is set ' +
+        '(read by both sales tools).';
   return `Adding a ${category} ledger affects the automatic ${label} counter-account lookup: ${affected}${existing}`;
 }
 
@@ -91,10 +94,12 @@ export function registerLedgerWriteTools(server: McpServer, client: EboekhoudenC
         'doubt; the response reports `categorySource` (`explicit`/`default`) either way. ' +
         '`group` (max 50 chars) must be an EXISTING ledger group — an unknown group returns LEDG_012. ' +
         'Creating a second DEB or CRED ledger breaks the automatic counter-account lookup in ' +
-        '`create_payment` / `create_sales_invoice`; the response warns when that applies. ' +
+        '`create_payment` / `create_sales_invoice` / `create_sales_mutation`; the response warns when ' +
+        'that applies. ' +
         'On success the API returns only the new id (`{ "id": ... }`) — use `get_ledger` for the full ' +
         'record. That id can be used directly in `create_purchase_mutation` / `create_money_spent` / ' +
-        '`create_money_received` / `create_sales_invoice`. Corrections afterwards go through ' +
+        '`create_money_received` / `create_sales_invoice` / `create_sales_mutation`. Corrections ' +
+        'afterwards go through ' +
         'PATCH /v1/ledger/{id}, which this server does not expose yet — so fix mistakes in the ' +
         'e-Boekhouden web UI. There is no DELETE endpoint at all: a ledger can never be removed via the API.',
       inputSchema: {
