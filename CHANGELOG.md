@@ -43,6 +43,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   declares `"types": ["node"]`.
 - Dependabot keeps npm and GitHub Actions dependencies up to date weekly, with
   minor and patch updates grouped into one pull request.
+- CI builds the package on Node 20, 22 and 24 for every pull request and push to
+  `main`, and starts the built server over stdio to check that it answers. The
+  npm publish workflow now uses trusted publishing (GitHub Actions OIDC) instead
+  of an `NPM_TOKEN` secret, which also gives the package provenance attestations.
 
 ## [1.2.0] - 2026-10-30
 
