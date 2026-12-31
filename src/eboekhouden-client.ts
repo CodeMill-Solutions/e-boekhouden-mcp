@@ -1,5 +1,5 @@
 import axios, { AxiosError, type Method } from 'axios';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 
@@ -57,26 +57,96 @@ export interface LoadedCredentials {
   found: boolean;
 }
 
-export function resolveCredentialsFilePath(explicitPath?: string): string {
-  if (explicitPath) return explicitPath;
+/** Hard cap on the credentials JSON file. A real file is a few hundred bytes. */
+export const CREDENTIALS_FILE_MAX_BYTES = 64 * 1024;
+
+/** Hard cap on list-tool results and on `paginate()`. */
+export const MAX_LIST_ITEMS = 1000;
+
+/** Client-facing reload failure. Never includes a path or file contents. */
+export const CREDENTIALS_RELOAD_FAILED = 'Credentials could not be reloaded';
+
+export class CredentialsFileError extends Error {
+  constructor(message = 'Credentials file could not be loaded') {
+    super(message);
+    this.name = 'CredentialsFileError';
+  }
+}
+
+export function resolveCredentialsFilePath(): string {
   if (process.env['EBOEKHOUDEN_CREDENTIALS_FILE']) return process.env['EBOEKHOUDEN_CREDENTIALS_FILE'];
   const userPath = join(homedir(), '.e-boekhouden', 'credentials.json');
   if (existsSync(userPath)) return userPath;
   return 'credentials.json';
 }
 
-export function loadCredentialsFile(explicitPath?: string): LoadedCredentials {
-  const path = resolveCredentialsFilePath(explicitPath);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Parse and validate the credentials JSON shape:
+ * `{ "<label>": { "apiToken": "<secret>", "source"?: "<id>" }, ... }`.
+ * Throws {@link CredentialsFileError} on any structural problem so callers
+ * never replace a live map with a partial or empty parse.
+ */
+export function parseCredentialsJson(raw: string): Map<string, AdministrationCredentials> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new CredentialsFileError();
+  }
+  if (!isPlainObject(parsed)) {
+    throw new CredentialsFileError();
+  }
+
+  const map = new Map<string, AdministrationCredentials>();
+  for (const [name, creds] of Object.entries(parsed)) {
+    if (!name || name.length > 100) throw new CredentialsFileError();
+    if (!isPlainObject(creds)) throw new CredentialsFileError();
+    const apiToken = creds['apiToken'];
+    if (typeof apiToken !== 'string' || apiToken.length === 0) throw new CredentialsFileError();
+    const source = creds['source'];
+    if (source !== undefined && typeof source !== 'string') throw new CredentialsFileError();
+    map.set(name, { apiToken, source: typeof source === 'string' ? source : undefined });
+  }
+  return map;
+}
+
+export function loadCredentialsFile(): LoadedCredentials {
+  const path = resolveCredentialsFilePath();
   const map = new Map<string, AdministrationCredentials>();
   if (!existsSync(path)) {
     return { path, map, found: false };
   }
-  const raw = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, AdministrationCredentials>;
-  for (const [name, creds] of Object.entries(raw)) {
-    if (!name || !creds || !creds.apiToken) continue;
-    map.set(name, { apiToken: creds.apiToken, source: creds.source });
+
+  let stats;
+  try {
+    stats = statSync(path);
+  } catch {
+    throw new CredentialsFileError();
   }
-  return { path, map, found: true };
+  if (!stats.isFile()) {
+    throw new CredentialsFileError();
+  }
+  if (stats.size > CREDENTIALS_FILE_MAX_BYTES) {
+    throw new CredentialsFileError();
+  }
+
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf-8');
+  } catch {
+    throw new CredentialsFileError();
+  }
+  return { path, map: parseCredentialsJson(raw), found: true };
+}
+
+/** Clamp a caller-supplied list cap to {@link MAX_LIST_ITEMS}. */
+export function clampMaxItems(maxItems?: number): number {
+  if (maxItems === undefined || !Number.isFinite(maxItems) || maxItems < 1) return MAX_LIST_ITEMS;
+  return Math.min(Math.floor(maxItems), MAX_LIST_ITEMS);
 }
 
 /** Fallback administration label used when only a bare API token is provided. */
@@ -127,6 +197,19 @@ export function resolveCredentials(): ResolvedCredentials {
   }
 
   return { defaultAdministration, map, credentialsFilePath: loaded.path, fileFound: loaded.found };
+}
+
+/**
+ * Re-read the configured credentials file and merge `EBOEKHOUDEN_API_TOKEN`
+ * exactly as startup does. Throws {@link CredentialsFileError} on invalid
+ * input so the caller can keep the current in-memory map.
+ */
+export function resolveCredentialsForReload(): ResolvedCredentials {
+  const resolved = resolveCredentials();
+  if (resolved.map.size === 0) {
+    throw new CredentialsFileError(CREDENTIALS_RELOAD_FAILED);
+  }
+  return resolved;
 }
 
 /**
@@ -394,10 +477,15 @@ export class EboekhoudenClient {
    */
   async paginate<T = unknown>(
     path: string,
-    options: { administration?: string; query?: Record<string, string | number | boolean | undefined>; limit?: number; maxItems?: number } = {},
+    options: {
+      administration?: string;
+      query?: Record<string, string | number | boolean | undefined>;
+      limit?: number;
+      maxItems?: number;
+    } = {},
   ): Promise<T[]> {
-    const limit = options.limit ?? 100;
-    const maxItems = options.maxItems ?? 1000;
+    const limit = Math.min(options.limit ?? 100, MAX_LIST_ITEMS);
+    const maxItems = clampMaxItems(options.maxItems);
     const all: T[] = [];
     let offset = 0;
 
@@ -449,7 +537,7 @@ function cleanQuery(
  * Translate axios/API errors into descriptive Error objects, surfacing the
  * e-Boekhouden error body (`{ code, message, ... }`) when present.
  */
-function translateApiError(err: unknown, operation: string): Error {
+export function translateApiError(err: unknown, operation: string): Error {
   if (axios.isAxiosError(err)) {
     const ax = err as AxiosError;
     const data: unknown = ax.response?.data;
@@ -463,10 +551,8 @@ function translateApiError(err: unknown, operation: string): Error {
       }
     }
     if (ax.response) {
-      const snippet =
-        typeof data === 'string' && data.length > 0 ? ` — body: ${data.slice(0, 600)}` : '';
       return new Error(
-        `e-Boekhouden API error during ${operation} — HTTP ${ax.response.status} ${ax.response.statusText}${snippet}`,
+        `e-Boekhouden API error during ${operation} — HTTP ${ax.response.status} ${ax.response.statusText}`,
       );
     }
     return new Error(`e-Boekhouden network error during ${operation}: ${ax.message}`);

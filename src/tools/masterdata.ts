@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { EboekhoudenClient, type ListResponse } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema } from './schemas.js';
 
 /**
  * Register master-data read tools: products (artikelen), cost centers
@@ -20,13 +20,12 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
     'get_products',
     {
       description:
-        'List products/articles (artikelen). Filter by code or groupCode. Auto-paginated. ' +
-        'Calls GET /v1/product.',
+        'List products/articles (artikelen). Filter by code or groupCode. Auto-paginated. ' + 'Calls GET /v1/product.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        code: z.string().optional().describe('Filter by product code.'),
-        groupCode: z.string().optional().describe('Filter by product group code.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        administration: administrationSchema,
+        code: filterStringSchema.optional().describe('Filter by product code.'),
+        groupCode: filterStringSchema.optional().describe('Filter by product group code.'),
+        maxItems: maxItemsSchema,
       },
     },
     async ({ administration, code, groupCode, maxItems }) =>
@@ -45,7 +44,7 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
     {
       description: 'List product groups (artikelgroepen). Calls GET /v1/product/groups.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ administration }) =>
@@ -63,10 +62,10 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
         'List cost centers (kostenplaatsen). Filter by parentId or description. Auto-paginated. ' +
         'Calls GET /v1/costcenter.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        parentId: z.string().optional().describe('Filter by parent cost-center id.'),
-        description: z.string().optional().describe('Filter by (partial) description.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        administration: administrationSchema,
+        parentId: filterStringSchema.optional().describe('Filter by parent cost-center id.'),
+        description: filterStringSchema.optional().describe('Filter by (partial) description.'),
+        maxItems: maxItemsSchema,
       },
     },
     async ({ administration, parentId, description, maxItems }) =>
@@ -85,7 +84,7 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
     {
       description: 'List units of measure (eenheden) used on products and invoice lines. Calls GET /v1/unit.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ administration }) =>

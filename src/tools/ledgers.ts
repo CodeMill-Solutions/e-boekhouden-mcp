@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema, shortStringSchema } from './schemas.js';
 
 /**
  * Register ledger (grootboekrekening) read tools.
@@ -25,13 +26,12 @@ export function registerLedgerTools(server: McpServer, client: EboekhoudenClient
         'description, category (BAL/VW/FIN/DEB/CRED/…) and group. Supports filtering by code ' +
         'or category and is auto-paginated. Calls GET /v1/ledger.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        code: z.string().optional().describe('Filter by exact ledger code.'),
-        category: z
-          .string()
+        administration: administrationSchema,
+        code: filterStringSchema.optional().describe('Filter by exact ledger code.'),
+        category: filterStringSchema
           .optional()
           .describe('Filter by category, e.g. BAL (balance), VW (P&L), FIN, DEB, CRED.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        maxItems: maxItemsSchema,
       },
     },
     async ({ administration, code, category, maxItems }) =>
@@ -51,7 +51,7 @@ export function registerLedgerTools(server: McpServer, client: EboekhoudenClient
       description: 'Read a single general-ledger account by its numeric id. Calls GET /v1/ledger/{id}.',
       inputSchema: {
         id: z.number().int().describe('Numeric ledger id.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ id, administration }) =>
@@ -68,9 +68,9 @@ export function registerLedgerTools(server: McpServer, client: EboekhoudenClient
         'Get balances across general-ledger accounts for an optional period and cost center. ' +
         'Calls GET /v1/ledger/balances.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        from: z.string().optional().describe('Start date (YYYY-MM-DD).'),
-        to: z.string().optional().describe('End date (YYYY-MM-DD).'),
+        administration: administrationSchema,
+        from: shortStringSchema.optional().describe('Start date (YYYY-MM-DD).'),
+        to: shortStringSchema.optional().describe('End date (YYYY-MM-DD).'),
         costCenterId: z.number().int().optional().describe('Limit to a single cost center id.'),
       },
     },
@@ -91,9 +91,9 @@ export function registerLedgerTools(server: McpServer, client: EboekhoudenClient
       description: 'Get the balance of a single general-ledger account. Calls GET /v1/ledger/{id}/balance.',
       inputSchema: {
         id: z.number().int().describe('Numeric ledger id.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        from: z.string().optional().describe('Start date (YYYY-MM-DD).'),
-        to: z.string().optional().describe('End date (YYYY-MM-DD).'),
+        administration: administrationSchema,
+        from: shortStringSchema.optional().describe('Start date (YYYY-MM-DD).'),
+        to: shortStringSchema.optional().describe('End date (YYYY-MM-DD).'),
       },
     },
     async ({ id, administration, from, to }) =>

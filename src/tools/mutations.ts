@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema } from './schemas.js';
 
 /**
  * Register mutation (mutaties / boekingen) read tools — the core ledger
@@ -38,7 +39,7 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
         '2=invoice sent, 3=payment received, 4=payment sent, 5=money received, 6=money sent, ' +
         '7=general journal), invoiceNumber or description. Auto-paginated. Calls GET /v1/mutation.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
         type: z
           .number()
           .int()
@@ -46,9 +47,9 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
           .max(7)
           .optional()
           .describe('Filter by mutation type (1–7). See the tool description for the mapping.'),
-        invoiceNumber: z.string().optional().describe('Filter by invoice number.'),
-        description: z.string().optional().describe('Filter by (partial) description.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        invoiceNumber: filterStringSchema.optional().describe('Filter by invoice number.'),
+        description: filterStringSchema.optional().describe('Filter by (partial) description.'),
+        maxItems: maxItemsSchema,
       },
     },
     async ({ administration, type, invoiceNumber, description, maxItems }) =>
@@ -71,11 +72,10 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
     'get_mutation',
     {
       description:
-        'Read a single mutation by its numeric id, including all booking lines. ' +
-        'Calls GET /v1/mutation/{id}.',
+        'Read a single mutation by its numeric id, including all booking lines. ' + 'Calls GET /v1/mutation/{id}.',
       inputSchema: {
         id: z.number().int().describe('Numeric mutation id.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ id, administration }) =>
@@ -97,9 +97,9 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
         credDeb: z
           .enum(['D', 'C'])
           .describe('Required: "D" (debit / receivables / sales) or "C" (credit / payables / purchases).'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        invoiceNumber: z.string().optional().describe('Filter by invoice number.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        administration: administrationSchema,
+        invoiceNumber: filterStringSchema.optional().describe('Filter by invoice number.'),
+        maxItems: maxItemsSchema,
       },
     },
     async ({ administration, credDeb, invoiceNumber, maxItems }) =>

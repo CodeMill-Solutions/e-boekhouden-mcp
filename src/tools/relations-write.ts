@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { guard } from './result.js';
 import { compact, gatedWrite, targetAdministration } from './write-helpers.js';
+import { administrationSchema, filterStringSchema, longTextSchema } from './schemas.js';
 
 /**
  * Register relation (relaties) write tools.
@@ -28,21 +29,23 @@ export function registerRelationWriteTools(server: McpServer, client: Eboekhoude
         'Optionally set a default cost `ledgerId` and `termOfPayment` so future purchase ' +
         'mutations can auto-fill them. Returns the created relation (including its id).',
       inputSchema: {
-        name: z.string().min(1).describe('Relation name (required), e.g. "Any Lamp B.V.".'),
+        name: z.string().min(1).max(200).describe('Relation name (required), e.g. "Any Lamp B.V.".'),
         type: z.enum(['B', 'P']).optional().describe('"B" company (default) or "P" person.'),
-        code: z.string().optional().describe('Short relation code/label, e.g. "Lampdirect".'),
-        emailAddress: z.string().optional().describe('Email address.'),
-        vatNumber: z.string().optional().describe('VAT number (btw-nummer).'),
-        companyRegistrationNumber: z.string().optional().describe('KvK / company registration number (numeric).'),
-        iban: z.string().optional().describe('IBAN.'),
-        bic: z.string().optional().describe('BIC.'),
-        address: z.string().optional().describe('Street address.'),
-        postalCode: z.string().optional().describe('Postal code.'),
-        city: z.string().optional().describe('City.'),
-        country: z.string().optional().describe('Country.'),
-        phoneNumber: z.string().optional().describe('Phone number.'),
-        website: z.string().optional().describe('Website.'),
-        note: z.string().optional().describe('Free-text note.'),
+        code: filterStringSchema.optional().describe('Short relation code/label, e.g. "Lampdirect".'),
+        emailAddress: filterStringSchema.optional().describe('Email address.'),
+        vatNumber: filterStringSchema.optional().describe('VAT number (btw-nummer).'),
+        companyRegistrationNumber: filterStringSchema
+          .optional()
+          .describe('KvK / company registration number (numeric).'),
+        iban: filterStringSchema.optional().describe('IBAN.'),
+        bic: filterStringSchema.optional().describe('BIC.'),
+        address: filterStringSchema.optional().describe('Street address.'),
+        postalCode: filterStringSchema.optional().describe('Postal code.'),
+        city: filterStringSchema.optional().describe('City.'),
+        country: filterStringSchema.optional().describe('Country.'),
+        phoneNumber: filterStringSchema.optional().describe('Phone number.'),
+        website: filterStringSchema.optional().describe('Website.'),
+        note: longTextSchema.optional().describe('Free-text note.'),
         ledgerId: z
           .number()
           .int()
@@ -53,10 +56,7 @@ export function registerRelationWriteTools(server: McpServer, client: Eboekhoude
           .boolean()
           .optional()
           .describe('Set true to actually create. When false/omitted, returns a dry-run preview only.'),
-        administration: z
-          .string()
-          .optional()
-          .describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ confirm, administration, type, ...fields }) =>
