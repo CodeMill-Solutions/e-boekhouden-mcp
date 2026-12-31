@@ -12,6 +12,15 @@ import {
   targetsDefaultAdministration,
   envInt,
 } from './write-helpers.js';
+import {
+  administrationSchema,
+  invoiceNumberSchema,
+  mutationDescriptionSchema,
+  mutationRowDescriptionSchema,
+  paymentReferenceSchema,
+  MAX_LINE_ITEMS,
+} from './schemas.js';
+import { SALE_VAT_CODES, VAT_CODES, type VatCode } from './vat-codes.js';
 
 /**
  * Register mutation **write** tools. These mutate data in e-Boekhouden, so they
@@ -33,70 +42,11 @@ const MONEY_RECEIVED_TYPE = 5; // Geld ontvangen / money received
 const MONEY_SENT_TYPE = 6; // Geld uitgegeven / money spent
 
 /**
- * Every VAT code POST /v1/mutation accepts (the `rows[].vatCode` enum in the
- * spec).
+ * VAT-code families: MUT_110 is "VAT code must be of type purchase" and MUT_111
+ * is "VAT code must be of type sale". Which mutation type demands which family
+ * is inferred (purchase codes on types 1/6, sale codes on types 2/5), not
+ * documented per type. See `vat-codes.ts` for the enum and the BI_EU_VERK note.
  *
- * VERIFIED against the spec's error table: MUT_110 is "VAT code must be of type
- * purchase" and MUT_111 is "VAT code must be of type sale", and the NL VAT-code
- * table labels every code as Type = Purchase or Sale (GEEN has no type). One
- * entry contradicts the naming: the table labels BI_EU_VERK (goods delivered
- * within the EU, 0%) as Purchase. That is most likely a documentation error, as
- * intra-EU deliveries are sales, but it is unverified — so for BI_EU_VERK the
- * *_VERK = sale convention below has no backing from the table.
- *
- * NOT VERIFIED: which mutation type demands which family. The spec never ties
- * MUT_110/MUT_111 to a type, and we have not round-tripped a rejection against
- * the live API. The convention below is inferred from the error wording and from
- * observed practice (in a live administration all 82 type-5 mutations use a sale
- * code or GEEN, none a purchase code): purchase codes (*_INK) on types 1/6,
- * sale codes (*_VERK) on types 2/5. Treat it as a strong default, not as
- * documented API behaviour — if a call fails on MUT_110/MUT_111, the error text
- * itself names the family the API wants.
- */
-const VAT_CODES = [
-  'HOOG_VERK_21',
-  'LAAG_VERK_9',
-  'VERL_VERK',
-  'VERL_VERK_L9',
-  'AFW',
-  'BU_EU_VERK',
-  'BI_EU_VERK',
-  'BI_EU_VERK_D',
-  'AFST_VERK',
-  'LAAG_INK_9',
-  'HOOG_INK_21',
-  'VERL_INK',
-  'AFW_VERK',
-  'BU_EU_INK',
-  'BI_EU_INK',
-  'GEEN',
-] as const;
-
-type VatCode = (typeof VAT_CODES)[number];
-
-/**
- * The sale-type subset of VAT_CODES, for a sales invoice (type 2), where a
- * purchase code is rejected with MUT_111. Taken from the spec's NL VAT-code
- * table (Type = Sale), plus GEEN (no type) and BI_EU_VERK: the table labels that
- * one Purchase, which is most likely a documentation error (see VAT_CODES) —
- * intra-EU goods deliveries are sales, so excluding it would block a legitimate
- * invoice. Plain AFW is excluded: the table types it Purchase; the sale variant
- * is AFW_VERK.
- */
-const SALE_VAT_CODES = [
-  'HOOG_VERK_21',
-  'LAAG_VERK_9',
-  'VERL_VERK',
-  'VERL_VERK_L9',
-  'AFW_VERK',
-  'BU_EU_VERK',
-  'BI_EU_VERK',
-  'BI_EU_VERK_D',
-  'AFST_VERK',
-  'GEEN',
-] as const satisfies readonly VatCode[];
-
-/**
  * Row shape shared by every mutation body (mirrors `rows[]` in the spec). Only
  * the hints differ per tool — what the row ledger represents and which VAT codes
  * fit the mutation type — plus, where the type allows only one family, the codes
@@ -111,7 +61,7 @@ function mutationRowSchema(
     ledgerId: z.number().int().describe(ledgerHint),
     vatCode: z.enum(vatCodes).describe(vatHint),
     amount: z.number().describe('Line amount, inclusive or exclusive of VAT per `inExVat`.'),
-    description: z.string().optional().describe('Optional line description.'),
+    description: mutationRowDescriptionSchema.optional().describe('Optional line description.'),
     vatAmount: z
       .number()
       .optional()
@@ -159,14 +109,18 @@ function registerMoneyMutationTool(server: McpServer, client: EboekhoudenClient,
           .enum(['IN', 'EX'])
           .optional()
           .describe('Whether row amounts include VAT ("IN", default) or exclude it ("EX").'),
-        rows: z.array(mutationRowSchema(spec.ledgerHint, spec.vatHint)).min(1).describe(spec.rowsHint),
-        description: z.string().optional().describe('Optional mutation description.'),
+        rows: z
+          .array(mutationRowSchema(spec.ledgerHint, spec.vatHint))
+          .min(1)
+          .max(MAX_LINE_ITEMS)
+          .describe(spec.rowsHint),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         relationId: z.number().int().optional().describe('Optional relation id (usually omitted).'),
         confirm: z
           .boolean()
           .optional()
           .describe('Set true to actually book. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ date, bankLedgerId, inExVat, rows, description, relationId, confirm, administration }) =>
@@ -207,7 +161,7 @@ async function assertSalesInvoiceNumberFree(
   administration: string | undefined,
   invoiceNumber: string,
 ): Promise<void> {
-  const existing = await client.paginate<{ id: number; date?: string }>('/mutation', {
+  const { items: existing } = await client.paginate<{ id: number; date?: string }>('/mutation', {
     administration,
     query: { invoiceNumber, type: SALES_MUTATION_TYPE },
   });
@@ -280,7 +234,7 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
         'Invoice numbers are unique per relation; a duplicate yields API error MUT_019/MUT_020.',
       inputSchema: {
         relationId: z.number().int().describe('Numeric id of the supplier relation (use get_relations to look it up).'),
-        invoiceNumber: z.string().min(1).describe('Supplier invoice number. Unique per relation.'),
+        invoiceNumber: invoiceNumberSchema.describe('Supplier invoice number. Unique per relation.'),
         date: z
           .string()
           .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be ISO format YYYY-MM-DD.')
@@ -297,20 +251,21 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
             ),
           )
           .min(1)
+          .max(MAX_LINE_ITEMS)
           .describe('One or more cost lines making up the invoice.'),
-        description: z.string().optional().describe('Optional mutation description.'),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         termOfPayment: z.number().int().optional().describe('Payment term in days. Omit to take it from the relation.'),
         termOfPaymentDefault: z
           .number()
           .int()
           .optional()
           .describe('Fallback term (days) when `termOfPayment` is omitted AND the relation has none set.'),
-        paymentReference: z.string().optional().describe('Optional payment reference (betalingskenmerk).'),
+        paymentReference: paymentReferenceSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
         confirm: z
           .boolean()
           .optional()
           .describe('Set true to actually book. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({
@@ -415,19 +370,20 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
             ),
           )
           .min(1)
+          .max(MAX_LINE_ITEMS)
           .describe('One or more revenue lines making up the invoice.'),
-        description: z.string().optional().describe('Optional mutation description.'),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         termOfPayment: z
           .number()
           .int()
           .optional()
           .describe('Payment term in days. Omit to take it from the relation (else 14).'),
-        paymentReference: z.string().optional().describe('Optional payment reference (betalingskenmerk).'),
+        paymentReference: paymentReferenceSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
         confirm: z
           .boolean()
           .optional()
           .describe('Set true to actually book. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({
@@ -507,7 +463,7 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
         'auto-resolved from the single CRED/DEB ledger when omitted; `bankLedgerId` is required.',
       inputSchema: {
         relationId: z.number().int().describe('Relation id (same as on the invoice).'),
-        invoiceNumber: z.string().min(1).describe('Invoice number being paid (must match the outstanding invoice).'),
+        invoiceNumber: invoiceNumberSchema.describe('Invoice number being paid (must match the outstanding invoice).'),
         amount: z.number().describe('Paid amount — full total incl. VAT.'),
         date: z
           .string()
@@ -525,12 +481,12 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
           .int()
           .optional()
           .describe('Counter account: creditor (sent) or debtor (received). Auto-resolved when omitted.'),
-        description: z.string().optional().describe('Optional description (default "Betaling").'),
+        description: mutationDescriptionSchema.optional().describe('Optional description (default "Betaling").'),
         confirm: z
           .boolean()
           .optional()
           .describe('Set true to actually book. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({

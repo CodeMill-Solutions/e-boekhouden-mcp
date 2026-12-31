@@ -2,6 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema, offsetSchema } from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register relation (relaties) read tools.
@@ -23,34 +25,37 @@ export function registerRelationTools(server: McpServer, client: EboekhoudenClie
         'code; filter by code, type, email, name, contact or city. Auto-paginated. ' +
         'Calls GET /v1/relation.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        code: z.string().optional().describe('Filter by relation code.'),
-        type: z.string().optional().describe('Filter by relation type.'),
-        email: z.string().optional().describe('Filter by email address.'),
-        name: z.string().optional().describe('Filter by (partial) name.'),
-        contact: z.string().optional().describe('Filter by contact person.'),
-        city: z.string().optional().describe('Filter by city.'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        administration: administrationSchema,
+        code: filterStringSchema.optional().describe('Filter by relation code.'),
+        type: filterStringSchema.optional().describe('Filter by relation type.'),
+        email: filterStringSchema.optional().describe('Filter by email address.'),
+        name: filterStringSchema.optional().describe('Filter by (partial) name.'),
+        contact: filterStringSchema.optional().describe('Filter by contact person.'),
+        city: filterStringSchema.optional().describe('Filter by city.'),
+        maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, code, type, email, name, contact, city, maxItems }) =>
+    async ({ administration, code, type, email, name, contact, city, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/relation', {
+        const page = await client.paginate('/relation', {
           administration,
           query: { code, type, email, name, contact, city },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, relations: items });
+        return ok(listPayload('relations', page));
       }),
   );
 
   server.registerTool(
     'get_relation',
     {
-      description: 'Read a single relation by its numeric id, including full contact details. Calls GET /v1/relation/{id}.',
+      description:
+        'Read a single relation by its numeric id, including full contact details. Calls GET /v1/relation/{id}.',
       inputSchema: {
         id: z.number().int().describe('Numeric relation id.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ id, administration }) =>

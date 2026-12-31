@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`reload_credentials` no longer accepts a caller-supplied `path`.** It
+  re-reads only the configured credentials file, requires a regular file under
+  a 64 KiB cap, validates the JSON shape, and re-merges `EBOEKHOUDEN_API_TOKEN`
+  the same way startup does. Invalid input leaves the in-memory map unchanged
+  and returns a generic error without paths or file contents.
+- List tools cap `maxItems` at 1000; `paginate()` clamps to the same ceiling.
+  List tools accept `offset` and report `truncated` / `nextOffset` so rows past
+  the first 1000 stay reachable. Completeness is inferred from page size, not
+  from the API `count` field.
+- Startup skips invalid credentials-file entries with a stderr warning and
+  treats an oversized or unreadable file as a warning. `reload_credentials`
+  stays strict and fails if the file disappears after it was loaded.
+- Input caps follow the OpenAPI spec where it declares `maxLength`/`maxItems`
+  (invoice `text` 35000, relation `note` 40000, items/rows 500). Fields with
+  no spec limit keep a generous cap.
+- Sale and mutation VAT enums include the Belgian codes from the API
+  documentation (`BE_21_VERK`, `BE_6_VERK`, `BE_IC_VERK`, …).
+- Raw API error bodies are no longer copied into tool errors (HTTP status and
+  structured `code`/`message` are kept).
+- `create_sales_invoice` `vatCode` is limited to sale VAT codes. Write and
+  filter strings, invoice line arrays, and free-text fields have length caps.
+
+### Added
+
+- `npm test` (`node:test` via `tsx`) covering credentials reload, `maxItems`,
+  and error redaction. CI runs lint, tests, and the existing stdio initialize
+  check.
+- Patch/minor dependency updates: `@modelcontextprotocol/sdk` 1.32.3, `axios`
+  1.23.0, `prettier` 3.10.3, `tsx` 4.23.18, `typescript` 7.1.2, `@types/node`
+  22.20.8. Transitive `hono` is at least 4.13.26.
+
 ## [1.3.0] - 2026-12-08
 
 ### Added

@@ -12,6 +12,16 @@ import {
   targetAdministration,
   targetsDefaultAdministration,
 } from './write-helpers.js';
+import {
+  administrationSchema,
+  invoiceItemCodeSchema,
+  invoiceItemDescriptionSchema,
+  invoiceNumberSchema,
+  invoiceReferenceSchema,
+  invoiceTextSchema,
+  MAX_LINE_ITEMS,
+} from './schemas.js';
+import { SALE_VAT_CODES } from './vat-codes.js';
 
 /**
  * Register sales-invoice (verkoopfactuur) write tools.
@@ -61,37 +71,63 @@ export function registerInvoiceWriteTools(server: McpServer, client: Eboekhouden
         items: z
           .array(
             z.object({
-              description: z.string().min(1).describe('Line description.'),
+              description: invoiceItemDescriptionSchema.describe('Line description.'),
               pricePerUnit: z.number().describe('Price per unit (excl/incl per inExVat).'),
               quantity: z.number().optional().describe('Quantity (default 1).'),
-              vatCode: z.string().optional().describe('Sale VAT code (default HOOG_VERK_21).'),
+              vatCode: z.enum(SALE_VAT_CODES).optional().describe('Sale VAT code (default HOOG_VERK_21).'),
               ledgerId: z.number().int().optional().describe('Revenue ledger id (or EBOEKHOUDEN_REVENUE_LEDGER_ID).'),
               unitId: z.number().int().optional().describe('Unit id (or EBOEKHOUDEN_DEFAULT_UNIT_ID).'),
-              code: z.string().optional().describe('Optional item code.'),
+              code: invoiceItemCodeSchema.optional().describe('Optional item code.'),
             }),
           )
           .min(1)
+          .max(MAX_LINE_ITEMS)
           .describe('One or more invoice lines.'),
-        invoiceNumber: z.string().optional().describe('Optional; e-Boekhouden auto-numbers when omitted.'),
+        invoiceNumber: invoiceNumberSchema.optional().describe('Optional; e-Boekhouden auto-numbers when omitted.'),
         process: z
           .boolean()
           .optional()
-          .describe('Process the invoice into the accounting (default true). False = create a concept invoice (not journaled).'),
+          .describe(
+            'Process the invoice into the accounting (default true). False = create a concept invoice (not journaled).',
+          ),
         debtorLedgerId: z
           .number()
           .int()
           .optional()
-          .describe('Debtor ledger id for the processing mutation (or EBOEKHOUDEN_DEBTOR_LEDGER_ID). Auto-resolved when omitted.'),
-        templateId: z.number().int().optional().describe('Invoice layout template id (or EBOEKHOUDEN_INVOICE_TEMPLATE_ID).'),
+          .describe(
+            'Debtor ledger id for the processing mutation (or EBOEKHOUDEN_DEBTOR_LEDGER_ID). Auto-resolved when omitted.',
+          ),
+        templateId: z
+          .number()
+          .int()
+          .optional()
+          .describe('Invoice layout template id (or EBOEKHOUDEN_INVOICE_TEMPLATE_ID).'),
         termOfPayment: z.number().int().optional().describe('Payment term in days. Omit to take it from the relation.'),
         inExVat: z.enum(['IN', 'EX']).optional().describe('Item prices incl ("IN") or excl ("EX", default) VAT.'),
-        reference: z.string().optional().describe('Optional reference.'),
-        text: z.string().optional().describe('Optional invoice text.'),
-        confirm: z.boolean().optional().describe('Set true to actually create. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        reference: invoiceReferenceSchema.optional().describe('Optional reference.'),
+        text: invoiceTextSchema.optional().describe('Optional invoice text.'),
+        confirm: z
+          .boolean()
+          .optional()
+          .describe('Set true to actually create. When false/omitted, returns a dry-run preview only.'),
+        administration: administrationSchema,
       },
     },
-    async ({ relationId, date, items, invoiceNumber, process, debtorLedgerId, templateId, termOfPayment, inExVat, reference, text, confirm, administration }) =>
+    async ({
+      relationId,
+      date,
+      items,
+      invoiceNumber,
+      process,
+      debtorLedgerId,
+      templateId,
+      termOfPayment,
+      inExVat,
+      reference,
+      text,
+      confirm,
+      administration,
+    }) =>
       guard(async () => {
         // The EBOEKHOUDEN_*_ID defaults are one global value each, so they apply
         // to the default administration only; another one needs them passed in.

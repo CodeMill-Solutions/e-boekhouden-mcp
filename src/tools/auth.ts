@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import { EboekhoudenClient, loadCredentialsFile, type AdministrationCredentials } from '../eboekhouden-client.js';
+import { CREDENTIALS_RELOAD_FAILED, EboekhoudenClient, resolveCredentialsForReload } from '../eboekhouden-client.js';
 import { ok, fail, guard } from './result.js';
+import { administrationSchema } from './schemas.js';
 
 /**
  * Register the auth / setup tools.
@@ -26,10 +26,9 @@ export function registerAuthTools(server: McpServer, client: EboekhoudenClient):
         'invoking other tools. Also reports whether the token is an accountant token (with access ' +
         'to multiple administrations) or a single-administration token.',
       inputSchema: {
-        administration: z
-          .string()
-          .optional()
-          .describe('Administration label to validate. Defaults to EBOEKHOUDEN_ADMINISTRATION when omitted.'),
+        administration: administrationSchema.describe(
+          'Administration label to validate. Defaults to EBOEKHOUDEN_ADMINISTRATION when omitted.',
+        ),
       },
     },
     async ({ administration }) =>
@@ -75,30 +74,27 @@ export function registerAuthTools(server: McpServer, client: EboekhoudenClient):
     'reload_credentials',
     {
       description:
-        'Reload the administration → API-token credentials map from the JSON credentials file ' +
-        'without restarting the MCP server. Sessions for changed/removed administrations are ' +
-        'invalidated; unchanged ones keep their cached session. Returns a diff of ' +
+        'Reload the administration → API-token credentials map from the configured JSON credentials file ' +
+        'without restarting the MCP server. The path is fixed at startup ' +
+        '(EBOEKHOUDEN_CREDENTIALS_FILE → ~/.e-boekhouden/credentials.json → ./credentials.json) and cannot ' +
+        'be supplied by the caller. EBOEKHOUDEN_API_TOKEN is re-merged exactly as at startup. Sessions for ' +
+        'changed/removed administrations are invalidated; unchanged ones keep their cached session. ' +
+        'Invalid input leaves the current credentials unchanged. Returns a diff of ' +
         'added/updated/removed administration labels.',
-      inputSchema: {
-        path: z
-          .string()
-          .optional()
-          .describe(
-            'Optional explicit path to the credentials JSON file. ' +
-              'Defaults to EBOEKHOUDEN_CREDENTIALS_FILE → ~/.e-boekhouden/credentials.json → ./credentials.json.',
-          ),
-      },
+      inputSchema: {},
     },
-    async ({ path }) =>
+    async () =>
       guard(async () => {
-        const loaded = loadCredentialsFile(path);
-        if (!loaded.found) {
-          return fail(`Credentials file not found at ${loaded.path}`, { source: loaded.path });
+        let resolved;
+        try {
+          resolved = resolveCredentialsForReload(client.credentialsFileState());
+        } catch {
+          return fail(CREDENTIALS_RELOAD_FAILED);
         }
 
-        const diff = client.reloadCredentials(loaded.map as Map<string, AdministrationCredentials>);
+        const diff = client.reloadCredentials(resolved.map);
+        client.setCredentialsFileState(resolved.fileFound, resolved.fileLabels);
         return ok({
-          source: loaded.path,
           added: diff.added,
           updated: diff.updated,
           removed: diff.removed,

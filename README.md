@@ -116,9 +116,18 @@ If `whoami` returns your administration(s), you're ready.
 - Every tool accepts an optional `administration` argument selecting which
   token to use.
 - Session tokens are cached per administration and renewed automatically.
-- `reload_credentials` re-reads the file at runtime without restarting the
-  server; sessions for changed/removed administrations are invalidated, others
-  stay warm.
+- `reload_credentials` re-reads the **configured** credentials file at runtime
+  without restarting the server; sessions for changed/removed administrations
+  are invalidated, others stay warm. The tool no longer accepts a `path`
+  argument: the file is always the same one chosen at startup
+  (`EBOEKHOUDEN_CREDENTIALS_FILE` → `~/.e-boekhouden/credentials.json` →
+  `./credentials.json`). `EBOEKHOUDEN_API_TOKEN` is re-merged exactly as at
+  startup. Invalid or unreadable input leaves the current credentials
+  unchanged and returns a generic error (no path or file contents). At
+  startup, invalid file entries are skipped with a warning; an oversized or
+  unreadable file is a warning and the server still starts with the env token
+  if present. Reload stays strict and fails if the credentials file disappears
+  after it was loaded.
 
 ---
 
@@ -183,7 +192,9 @@ If `whoami` returns your administration(s), you're ready.
 | `get_cost_centers` | Cost centers (kostenplaatsen). |
 | `get_units` | Units of measure. |
 
-List tools are auto-paginated (`limit`/`offset`) and accept a `maxItems` cap.
+List tools are auto-paginated and accept `maxItems` (default 1000, maximum
+1000) plus `offset` (default 0). When more rows exist, the response includes
+`truncated: true` and `nextOffset` for the following call.
 
 ---
 
@@ -424,6 +435,8 @@ the API.
 npm run dev        # run from TypeScript source (tsx)
 npm run inspect    # open the MCP Inspector against the built server
 npm run whoami     # standalone auth probe
+npm test           # build + node:test regression suite
+npm run lint       # prettier check of source, tests, and CI workflow
 ```
 
 ---

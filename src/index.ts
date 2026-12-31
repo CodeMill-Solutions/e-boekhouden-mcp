@@ -27,11 +27,22 @@ import { writesEnabled } from './tools/write-helpers.js';
 //     ...
 //   }
 
-const { defaultAdministration, map: credentialsMap, credentialsFilePath, fileFound } = resolveCredentials();
+const {
+  defaultAdministration,
+  map: credentialsMap,
+  credentialsFilePath,
+  fileFound,
+  fileLabels,
+  warnings: credentialWarnings,
+} = resolveCredentials();
+
+for (const warning of credentialWarnings) {
+  process.stderr.write(`[e-boekhouden-mcp] Warning: ${warning}\n`);
+}
 
 if (fileFound) {
   process.stderr.write(
-    `[e-boekhouden-mcp] Loaded credentials for ${credentialsMap.size} administration(s) from ${credentialsFilePath}\n`,
+    `[e-boekhouden-mcp] Loaded credentials for ${fileLabels.length} administration(s) from ${credentialsFilePath}\n`,
   );
 }
 
@@ -45,7 +56,7 @@ if (credentialsMap.size === 0) {
 
 // ── e-Boekhouden REST client ────────────────────────────────────────────────
 
-const client = new EboekhoudenClient(defaultAdministration, credentialsMap);
+const client = new EboekhoudenClient(defaultAdministration, credentialsMap, { fileFound, fileLabels });
 
 // ── MCP server ──────────────────────────────────────────────────────────────
 

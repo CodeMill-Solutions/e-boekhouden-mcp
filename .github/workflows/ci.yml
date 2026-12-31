@@ -38,6 +38,10 @@ jobs:
       # Type-checks and compiles src to dist.
       - run: npm run build
 
+      - run: npm run lint
+
+      - run: npm test
+
       # Starts the built server over stdio and checks that it answers. No call
       # reaches e-Boekhouden: the token is a placeholder and no tool is called.
       - name: Start the built server

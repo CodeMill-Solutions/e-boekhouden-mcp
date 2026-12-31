@@ -41,6 +41,8 @@
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "whoami": "npx tsx scripts/whoami.ts",
     "list-administrations": "npx tsx scripts/list-administrations.ts",
+    "test": "npm run build && tsx --test test/*.test.ts",
+    "lint": "prettier --check src test package.json .github/workflows/ci.yml",
     "prepublishOnly": "npm run build"
   },
   "publishConfig": {
@@ -48,15 +50,15 @@
     "access": "public"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "axios": "^1.22.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "axios": "^1.23.0",
     "dotenv": "^18.0.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.20.7",
-    "prettier": "^3.10.2",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2"
   }
 }

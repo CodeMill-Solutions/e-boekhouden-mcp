@@ -2,6 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import {
+  administrationSchema,
+  filterStringSchema,
+  maxItemsSchema,
+  offsetSchema,
+  shortStringSchema,
+} from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register invoice (verkoopfacturen) read tools — the invoicing module, as
@@ -19,21 +27,23 @@ export function registerInvoiceTools(server: McpServer, client: EboekhoudenClien
         'List sales invoices from the invoicing module. Filter by invoiceNumber, relationId or ' +
         'date. Auto-paginated. Calls GET /v1/invoice.',
       inputSchema: {
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
-        invoiceNumber: z.string().optional().describe('Filter by invoice number.'),
+        administration: administrationSchema,
+        invoiceNumber: filterStringSchema.optional().describe('Filter by invoice number.'),
         relationId: z.number().int().optional().describe('Filter by relation id.'),
-        date: z.string().optional().describe('Filter by invoice date (YYYY-MM-DD).'),
-        maxItems: z.number().int().positive().optional().describe('Cap on total items returned (default 1000).'),
+        date: shortStringSchema.optional().describe('Filter by invoice date (YYYY-MM-DD).'),
+        maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, invoiceNumber, relationId, date, maxItems }) =>
+    async ({ administration, invoiceNumber, relationId, date, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/invoice', {
+        const page = await client.paginate('/invoice', {
           administration,
           query: { invoiceNumber, relationId, date },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, invoices: items });
+        return ok(listPayload('invoices', page));
       }),
   );
 
@@ -43,7 +53,7 @@ export function registerInvoiceTools(server: McpServer, client: EboekhoudenClien
       description: 'Read a single sales invoice by its numeric id, including line items. Calls GET /v1/invoice/{id}.',
       inputSchema: {
         id: z.number().int().describe('Numeric invoice id.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ id, administration }) =>

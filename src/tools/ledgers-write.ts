@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { guard } from './result.js';
 import { compact, gatedWrite, targetAdministration, writesEnabled } from './write-helpers.js';
+import { administrationSchema } from './schemas.js';
 
 /**
  * Register ledger (grootboekrekening) write tools.
@@ -47,7 +48,7 @@ async function counterAccountWarning(
   let existing = '';
   if (writesEnabled()) {
     try {
-      const ledgers = await client.paginate<{ id: number; code?: string; description?: string }>('/ledger', {
+      const { items: ledgers } = await client.paginate<{ id: number; code?: string; description?: string }>('/ledger', {
         administration,
         query: { category },
       });
@@ -122,7 +123,7 @@ export function registerLedgerWriteTools(server: McpServer, client: EboekhoudenC
           .boolean()
           .optional()
           .describe('Set true to actually create. When false/omitted, returns a dry-run preview only.'),
-        administration: z.string().optional().describe('Credentials label. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ code, description, category, group, confirm, administration }) =>

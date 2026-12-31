@@ -1,5 +1,5 @@
 import axios, { AxiosError, type Method } from 'axios';
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 
@@ -55,28 +55,168 @@ export interface LoadedCredentials {
   map: Map<string, AdministrationCredentials>;
   /** True when the resolved file existed and was parsed. */
   found: boolean;
+  /** Startup warnings (skipped entries, unreadable file). Empty on a clean load. */
+  warnings: string[];
 }
 
-export function resolveCredentialsFilePath(explicitPath?: string): string {
-  if (explicitPath) return explicitPath;
+export interface PaginatedResult<T> {
+  items: T[];
+  /** Offset this page started at. */
+  offset: number;
+  /** True when more rows exist past this page. */
+  truncated: boolean;
+  /** Offset to pass on the next call when `truncated` is true. */
+  nextOffset?: number;
+}
+
+/** Hard cap on the credentials JSON file. A real file is a few hundred bytes. */
+export const CREDENTIALS_FILE_MAX_BYTES = 64 * 1024;
+
+/** Hard cap on list-tool results and on `paginate()`. */
+export const MAX_LIST_ITEMS = 1000;
+
+/** Client-facing reload failure. Never includes a path or file contents. */
+export const CREDENTIALS_RELOAD_FAILED = 'Credentials could not be reloaded';
+
+export class CredentialsFileError extends Error {
+  constructor(message = 'Credentials file could not be loaded') {
+    super(message);
+    this.name = 'CredentialsFileError';
+  }
+}
+
+export function resolveCredentialsFilePath(): string {
   if (process.env['EBOEKHOUDEN_CREDENTIALS_FILE']) return process.env['EBOEKHOUDEN_CREDENTIALS_FILE'];
   const userPath = join(homedir(), '.e-boekhouden', 'credentials.json');
   if (existsSync(userPath)) return userPath;
   return 'credentials.json';
 }
 
-export function loadCredentialsFile(explicitPath?: string): LoadedCredentials {
-  const path = resolveCredentialsFilePath(explicitPath);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseCredentialsObject(raw: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new CredentialsFileError();
+  }
+  if (!isPlainObject(parsed)) {
+    throw new CredentialsFileError();
+  }
+  return parsed;
+}
+
+function readCredentialEntry(name: string, creds: unknown): AdministrationCredentials | undefined {
+  if (!name || name.length > 100) return undefined;
+  if (!isPlainObject(creds)) return undefined;
+  const apiToken = creds['apiToken'];
+  if (typeof apiToken !== 'string' || apiToken.length === 0) return undefined;
+  const source = creds['source'];
+  if (source !== undefined && typeof source !== 'string') return undefined;
+  return { apiToken, source: typeof source === 'string' ? source : undefined };
+}
+
+/**
+ * Parse and validate the credentials JSON shape:
+ * `{ "<label>": { "apiToken": "<secret>", "source"?: "<id>" }, ... }`.
+ * Throws {@link CredentialsFileError} on any structural problem so callers
+ * never replace a live map with a partial or empty parse.
+ */
+export function parseCredentialsJson(raw: string): Map<string, AdministrationCredentials> {
+  const parsed = parseCredentialsObject(raw);
   const map = new Map<string, AdministrationCredentials>();
+  for (const [name, creds] of Object.entries(parsed)) {
+    const entry = readCredentialEntry(name, creds);
+    if (!entry) throw new CredentialsFileError();
+    map.set(name, entry);
+  }
+  return map;
+}
+
+/**
+ * Lenient parse used at startup: skip invalid entries and collect warnings
+ * instead of failing the whole file.
+ */
+export function parseCredentialsJsonLenient(raw: string): {
+  map: Map<string, AdministrationCredentials>;
+  warnings: string[];
+} {
+  const parsed = parseCredentialsObject(raw);
+  const map = new Map<string, AdministrationCredentials>();
+  const warnings: string[] = [];
+  for (const [name, creds] of Object.entries(parsed)) {
+    const entry = readCredentialEntry(name, creds);
+    if (!entry) {
+      warnings.push(`Skipping invalid credentials entry "${name || '(empty label)'}".`);
+      continue;
+    }
+    map.set(name, entry);
+  }
+  return { map, warnings };
+}
+
+export function loadCredentialsFile(options: { strict?: boolean } = {}): LoadedCredentials {
+  const strict = options.strict === true;
+  const path = resolveCredentialsFilePath();
+  const empty = (warnings: string[] = []): LoadedCredentials => ({
+    path,
+    map: new Map(),
+    found: false,
+    warnings,
+  });
   if (!existsSync(path)) {
-    return { path, map, found: false };
+    return empty();
   }
-  const raw = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, AdministrationCredentials>;
-  for (const [name, creds] of Object.entries(raw)) {
-    if (!name || !creds || !creds.apiToken) continue;
-    map.set(name, { apiToken: creds.apiToken, source: creds.source });
+
+  const failOrWarn = (warning: string): LoadedCredentials => {
+    if (strict) throw new CredentialsFileError();
+    return empty([warning]);
+  };
+
+  let stats;
+  try {
+    stats = statSync(path);
+  } catch {
+    return failOrWarn('Credentials file could not be read; continuing without file credentials.');
   }
-  return { path, map, found: true };
+  if (!stats.isFile()) {
+    return failOrWarn('Credentials path is not a regular file; continuing without file credentials.');
+  }
+  if (stats.size > CREDENTIALS_FILE_MAX_BYTES) {
+    return failOrWarn('Credentials file exceeds the size cap; continuing without file credentials.');
+  }
+
+  let raw: string;
+  try {
+    raw = readFileSync(path, 'utf-8');
+  } catch {
+    return failOrWarn('Credentials file could not be read; continuing without file credentials.');
+  }
+
+  try {
+    if (strict) {
+      return { path, map: parseCredentialsJson(raw), found: true, warnings: [] };
+    }
+    const parsed = parseCredentialsJsonLenient(raw);
+    return { path, map: parsed.map, found: true, warnings: parsed.warnings };
+  } catch {
+    return failOrWarn('Credentials file is not valid JSON; continuing without file credentials.');
+  }
+}
+
+/** Clamp a caller-supplied list cap to {@link MAX_LIST_ITEMS}. */
+export function clampMaxItems(maxItems?: number): number {
+  if (maxItems === undefined || !Number.isFinite(maxItems) || maxItems < 1) return MAX_LIST_ITEMS;
+  return Math.min(Math.floor(maxItems), MAX_LIST_ITEMS);
+}
+
+/** Clamp a caller-supplied list offset to a non-negative integer. */
+export function clampOffset(offset?: number): number {
+  if (offset === undefined || !Number.isFinite(offset) || offset < 0) return 0;
+  return Math.floor(offset);
 }
 
 /** Fallback administration label used when only a bare API token is provided. */
@@ -91,6 +231,10 @@ export interface ResolvedCredentials {
   credentialsFilePath: string;
   /** True when that file existed and was parsed. */
   fileFound: boolean;
+  /** Labels that came from the credentials file (not the env token). */
+  fileLabels: string[];
+  /** Startup warnings from a lenient file load. */
+  warnings: string[];
 }
 
 /**
@@ -106,9 +250,10 @@ export interface ResolvedCredentials {
  *   3. The default administration is the env label (if any), otherwise the
  *      first entry in the file.
  */
-export function resolveCredentials(): ResolvedCredentials {
-  const loaded = loadCredentialsFile();
+export function resolveCredentials(options: { strict?: boolean } = {}): ResolvedCredentials {
+  const loaded = loadCredentialsFile(options);
   const map = loaded.map;
+  const fileLabels = [...loaded.map.keys()];
 
   const envToken = process.env['EBOEKHOUDEN_API_TOKEN'] ?? '';
   const envSource = process.env['EBOEKHOUDEN_SOURCE'] || undefined;
@@ -126,7 +271,41 @@ export function resolveCredentials(): ResolvedCredentials {
     defaultAdministration = map.keys().next().value ?? '';
   }
 
-  return { defaultAdministration, map, credentialsFilePath: loaded.path, fileFound: loaded.found };
+  return {
+    defaultAdministration,
+    map,
+    credentialsFilePath: loaded.path,
+    fileFound: loaded.found,
+    fileLabels,
+    warnings: loaded.warnings,
+  };
+}
+
+/**
+ * Re-read the configured credentials file and merge `EBOEKHOUDEN_API_TOKEN`
+ * exactly as startup does. Throws {@link CredentialsFileError} on invalid
+ * input so the caller can keep the current in-memory map.
+ *
+ * A missing file is refused when it was present at startup or the live map
+ * still holds administrations that came from the file.
+ */
+export function resolveCredentialsForReload(live?: {
+  fileFound: boolean;
+  fileLabels: Iterable<string>;
+  liveLabels: Iterable<string>;
+}): ResolvedCredentials {
+  const resolved = resolveCredentials({ strict: true });
+  if (!resolved.fileFound && live) {
+    const liveSet = new Set(live.liveLabels);
+    const liveHoldsFileEntries = [...live.fileLabels].some((label) => liveSet.has(label));
+    if (live.fileFound || liveHoldsFileEntries) {
+      throw new CredentialsFileError(CREDENTIALS_RELOAD_FAILED);
+    }
+  }
+  if (resolved.map.size === 0) {
+    throw new CredentialsFileError(CREDENTIALS_RELOAD_FAILED);
+  }
+  return resolved;
 }
 
 /**
@@ -180,9 +359,31 @@ export class EboekhoudenClient {
   /** In-flight session starts, so concurrent requests on a cold cache share one POST /v1/session. */
   private readonly sessionStarts = new Map<string, Promise<string>>();
 
-  constructor(defaultAdministration: string, credentialsMap?: Map<string, AdministrationCredentials>) {
+  private credentialsFileFound: boolean;
+  private fileAdministrationLabels: Set<string>;
+
+  constructor(
+    defaultAdministration: string,
+    credentialsMap?: Map<string, AdministrationCredentials>,
+    fileState?: { fileFound?: boolean; fileLabels?: Iterable<string> },
+  ) {
     this.defaultAdministration = defaultAdministration;
     this.credentialsMap = credentialsMap ?? new Map();
+    this.credentialsFileFound = fileState?.fileFound ?? false;
+    this.fileAdministrationLabels = new Set(fileState?.fileLabels ?? []);
+  }
+
+  credentialsFileState(): { fileFound: boolean; fileLabels: string[]; liveLabels: string[] } {
+    return {
+      fileFound: this.credentialsFileFound,
+      fileLabels: [...this.fileAdministrationLabels],
+      liveLabels: [...this.credentialsMap.keys()],
+    };
+  }
+
+  setCredentialsFileState(fileFound: boolean, fileLabels: Iterable<string>): void {
+    this.credentialsFileFound = fileFound;
+    this.fileAdministrationLabels = new Set(fileLabels);
   }
 
   // ── Introspection ──────────────────────────────────────────────────────────
@@ -394,12 +595,21 @@ export class EboekhoudenClient {
    */
   async paginate<T = unknown>(
     path: string,
-    options: { administration?: string; query?: Record<string, string | number | boolean | undefined>; limit?: number; maxItems?: number } = {},
-  ): Promise<T[]> {
-    const limit = options.limit ?? 100;
-    const maxItems = options.maxItems ?? 1000;
+    options: {
+      administration?: string;
+      query?: Record<string, string | number | boolean | undefined>;
+      limit?: number;
+      maxItems?: number;
+      offset?: number;
+    } = {},
+  ): Promise<PaginatedResult<T>> {
+    const limit = Math.min(options.limit ?? 100, MAX_LIST_ITEMS);
+    const maxItems = clampMaxItems(options.maxItems);
+    const startOffset = clampOffset(options.offset);
     const all: T[] = [];
-    let offset = 0;
+    let offset = startOffset;
+    let lastPageFull = false;
+    let lastPageOverflowed = false;
 
     while (all.length < maxItems) {
       const page = await this.request<ListResponse<T>>({
@@ -408,12 +618,27 @@ export class EboekhoudenClient {
         query: { ...options.query, limit, offset },
       });
       const items = page?.items ?? [];
-      all.push(...items);
-      if (items.length < limit) break;
+      const room = maxItems - all.length;
+      all.push(...items.slice(0, room));
+      lastPageFull = items.length >= limit;
+      lastPageOverflowed = items.length > room;
+      if (items.length < limit || lastPageOverflowed) break;
       offset += limit;
     }
 
-    return all.slice(0, maxItems);
+    const nextOffset = startOffset + all.length;
+    // Do not use page.count: the spec describes it as the number of retrieved
+    // items, not the total. Rows remain when the last page overflowed the cap
+    // or the cap was reached on a full page. An exact multiple of the page
+    // size costs one extra empty call.
+    const truncated = lastPageOverflowed || (all.length >= maxItems && lastPageFull);
+
+    return {
+      items: all,
+      offset: startOffset,
+      truncated,
+      ...(truncated ? { nextOffset } : {}),
+    };
   }
 }
 
@@ -449,7 +674,7 @@ function cleanQuery(
  * Translate axios/API errors into descriptive Error objects, surfacing the
  * e-Boekhouden error body (`{ code, message, ... }`) when present.
  */
-function translateApiError(err: unknown, operation: string): Error {
+export function translateApiError(err: unknown, operation: string): Error {
   if (axios.isAxiosError(err)) {
     const ax = err as AxiosError;
     const data: unknown = ax.response?.data;
@@ -463,10 +688,8 @@ function translateApiError(err: unknown, operation: string): Error {
       }
     }
     if (ax.response) {
-      const snippet =
-        typeof data === 'string' && data.length > 0 ? ` — body: ${data.slice(0, 600)}` : '';
       return new Error(
-        `e-Boekhouden API error during ${operation} — HTTP ${ax.response.status} ${ax.response.statusText}${snippet}`,
+        `e-Boekhouden API error during ${operation} — HTTP ${ax.response.status} ${ax.response.statusText}`,
       );
     }
     return new Error(`e-Boekhouden network error during ${operation}: ${ax.message}`);

@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { EboekhoudenClient, type ListResponse } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
+import { administrationSchema } from './schemas.js';
 
 /**
  * Register administration tools.
@@ -25,10 +25,7 @@ export function registerAdministrationTools(server: McpServer, client: Eboekhoud
         'has a `guid` and `company` name. NOTE: this endpoint is accountant-only — a regular ' +
         'single-administration token returns error EP_001. Calls GET /v1/administration.',
       inputSchema: {
-        administration: z
-          .string()
-          .optional()
-          .describe('Credentials label selecting which API token to use. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ administration }) =>
@@ -50,10 +47,7 @@ export function registerAdministrationTools(server: McpServer, client: Eboekhoud
         'multi-entity scenarios). Accountant-only, like `list_administrations`. ' +
         'Calls GET /v1/administration/linked.',
       inputSchema: {
-        administration: z
-          .string()
-          .optional()
-          .describe('Credentials label selecting which API token to use. Defaults to EBOEKHOUDEN_ADMINISTRATION.'),
+        administration: administrationSchema,
       },
     },
     async ({ administration }) =>
