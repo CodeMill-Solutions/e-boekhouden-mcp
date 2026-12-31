@@ -14,9 +14,11 @@ import {
 } from './write-helpers.js';
 import {
   administrationSchema,
-  filterStringSchema,
+  invoiceItemCodeSchema,
+  invoiceItemDescriptionSchema,
   invoiceNumberSchema,
-  longTextSchema,
+  invoiceReferenceSchema,
+  invoiceTextSchema,
   MAX_LINE_ITEMS,
 } from './schemas.js';
 import { SALE_VAT_CODES } from './vat-codes.js';
@@ -69,13 +71,13 @@ export function registerInvoiceWriteTools(server: McpServer, client: Eboekhouden
         items: z
           .array(
             z.object({
-              description: z.string().min(1).max(2000).describe('Line description.'),
+              description: invoiceItemDescriptionSchema.describe('Line description.'),
               pricePerUnit: z.number().describe('Price per unit (excl/incl per inExVat).'),
               quantity: z.number().optional().describe('Quantity (default 1).'),
               vatCode: z.enum(SALE_VAT_CODES).optional().describe('Sale VAT code (default HOOG_VERK_21).'),
               ledgerId: z.number().int().optional().describe('Revenue ledger id (or EBOEKHOUDEN_REVENUE_LEDGER_ID).'),
               unitId: z.number().int().optional().describe('Unit id (or EBOEKHOUDEN_DEFAULT_UNIT_ID).'),
-              code: filterStringSchema.optional().describe('Optional item code.'),
+              code: invoiceItemCodeSchema.optional().describe('Optional item code.'),
             }),
           )
           .min(1)
@@ -102,8 +104,8 @@ export function registerInvoiceWriteTools(server: McpServer, client: Eboekhouden
           .describe('Invoice layout template id (or EBOEKHOUDEN_INVOICE_TEMPLATE_ID).'),
         termOfPayment: z.number().int().optional().describe('Payment term in days. Omit to take it from the relation.'),
         inExVat: z.enum(['IN', 'EX']).optional().describe('Item prices incl ("IN") or excl ("EX", default) VAT.'),
-        reference: filterStringSchema.optional().describe('Optional reference.'),
-        text: longTextSchema.optional().describe('Optional invoice text.'),
+        reference: invoiceReferenceSchema.optional().describe('Optional reference.'),
+        text: invoiceTextSchema.optional().describe('Optional invoice text.'),
         confirm: z
           .boolean()
           .optional()

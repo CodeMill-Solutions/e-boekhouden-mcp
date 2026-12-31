@@ -2,8 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { AxiosError } from 'axios';
 import { clampMaxItems, MAX_LIST_ITEMS, translateApiError } from '../src/eboekhouden-client.js';
-import { maxItemsSchema } from '../src/tools/schemas.js';
-import { SALE_VAT_CODES } from '../src/tools/vat-codes.js';
+import { invoiceTextSchema, MAX_LINE_ITEMS, maxItemsSchema, relationNoteSchema } from '../src/tools/schemas.js';
+import { SALE_VAT_CODES, VAT_CODES } from '../src/tools/vat-codes.js';
 import { z } from 'zod';
 
 describe('maxItems cap', () => {
@@ -58,5 +58,32 @@ describe('create_sales_invoice VAT enum', () => {
     const schema = z.enum(SALE_VAT_CODES);
     assert.equal(schema.parse('HOOG_VERK_21'), 'HOOG_VERK_21');
     assert.throws(() => schema.parse('HOOG_INK_21'));
+  });
+
+  it('accepts Belgian sale codes and rejects Belgian purchase codes', () => {
+    const schema = z.enum(SALE_VAT_CODES);
+    assert.equal(schema.parse('BE_21_VERK'), 'BE_21_VERK');
+    assert.equal(schema.parse('BE_6_VERK'), 'BE_6_VERK');
+    assert.equal(schema.parse('BE_IC_VERK'), 'BE_IC_VERK');
+    assert.throws(() => schema.parse('BE_21_INK'));
+  });
+});
+
+describe('mutation VAT enum', () => {
+  it('includes Belgian purchase and sale codes from the API documentation', () => {
+    const schema = z.enum(VAT_CODES);
+    assert.equal(schema.parse('BE_21_INK'), 'BE_21_INK');
+    assert.equal(schema.parse('BE_21_VERK'), 'BE_21_VERK');
+    assert.equal(schema.parse('BE_IC_VERK'), 'BE_IC_VERK');
+  });
+});
+
+describe('OpenAPI-aligned caps', () => {
+  it('allows invoice text up to 35000 and relation notes up to 40000', () => {
+    assert.equal(invoiceTextSchema.parse('x'.repeat(35000)).length, 35000);
+    assert.throws(() => invoiceTextSchema.parse('x'.repeat(35001)));
+    assert.equal(relationNoteSchema.parse('n'.repeat(40000)).length, 40000);
+    assert.throws(() => relationNoteSchema.parse('n'.repeat(40001)));
+    assert.equal(MAX_LINE_ITEMS, 500);
   });
 });

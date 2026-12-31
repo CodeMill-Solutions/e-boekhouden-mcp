@@ -1,7 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { EboekhoudenClient, type ListResponse } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
-import { administrationSchema, filterStringSchema, maxItemsSchema } from './schemas.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema, offsetSchema } from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register master-data read tools: products (artikelen), cost centers
@@ -26,16 +27,18 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
         code: filterStringSchema.optional().describe('Filter by product code.'),
         groupCode: filterStringSchema.optional().describe('Filter by product group code.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, code, groupCode, maxItems }) =>
+    async ({ administration, code, groupCode, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/product', {
+        const page = await client.paginate('/product', {
           administration,
           query: { code, groupCode },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, products: items });
+        return ok(listPayload('products', page));
       }),
   );
 
@@ -66,16 +69,18 @@ export function registerMasterDataTools(server: McpServer, client: EboekhoudenCl
         parentId: filterStringSchema.optional().describe('Filter by parent cost-center id.'),
         description: filterStringSchema.optional().describe('Filter by (partial) description.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, parentId, description, maxItems }) =>
+    async ({ administration, parentId, description, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/costcenter', {
+        const page = await client.paginate('/costcenter', {
           administration,
           query: { parentId, description },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, costCenters: items });
+        return ok(listPayload('costCenters', page));
       }),
   );
 

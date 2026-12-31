@@ -87,12 +87,13 @@ export function registerAuthTools(server: McpServer, client: EboekhoudenClient):
       guard(async () => {
         let resolved;
         try {
-          resolved = resolveCredentialsForReload();
+          resolved = resolveCredentialsForReload(client.credentialsFileState());
         } catch {
           return fail(CREDENTIALS_RELOAD_FAILED);
         }
 
         const diff = client.reloadCredentials(resolved.map);
+        client.setCredentialsFileState(resolved.fileFound, resolved.fileLabels);
         return ok({
           added: diff.added,
           updated: diff.updated,

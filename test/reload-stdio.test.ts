@@ -88,6 +88,40 @@ describe('stdio reload_credentials', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('starts when the credentials file contains skippable invalid entries', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eboekhouden-stdio-skip-'));
+    const configured = join(dir, 'credentials.json');
+    writeFileSync(
+      configured,
+      JSON.stringify({
+        demo: { apiToken: 'stdio-token' },
+        empty: { apiToken: '' },
+        _comment: 'ignore me',
+      }),
+    );
+
+    await withServer(
+      {
+        EBOEKHOUDEN_API_TOKEN: '',
+        EBOEKHOUDEN_CREDENTIALS_FILE: configured,
+        EBOEKHOUDEN_ADMINISTRATION: 'demo',
+      },
+      async (send, read) => {
+        send(
+          rpc(1, 'initialize', {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test', version: '0' },
+          }),
+        );
+        const init = JSON.parse(await read()) as { result?: { serverInfo?: { name?: string } } };
+        assert.equal(init.result?.serverInfo?.name, 'e-boekhouden-mcp');
+      },
+    );
+
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('rejects maxItems above 1000', async () => {
     await withServer(
       {

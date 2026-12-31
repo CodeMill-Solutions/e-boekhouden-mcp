@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { guard } from './result.js';
 import { compact, gatedWrite, targetAdministration } from './write-helpers.js';
-import { administrationSchema, filterStringSchema, longTextSchema } from './schemas.js';
+import { administrationSchema, relationNoteSchema } from './schemas.js';
 
 /**
  * Register relation (relaties) write tools.
@@ -29,23 +29,25 @@ export function registerRelationWriteTools(server: McpServer, client: Eboekhoude
         'Optionally set a default cost `ledgerId` and `termOfPayment` so future purchase ' +
         'mutations can auto-fill them. Returns the created relation (including its id).',
       inputSchema: {
-        name: z.string().min(1).max(200).describe('Relation name (required), e.g. "Any Lamp B.V.".'),
+        name: z.string().min(1).max(100).describe('Relation name (required), e.g. "Any Lamp B.V.".'),
         type: z.enum(['B', 'P']).optional().describe('"B" company (default) or "P" person.'),
-        code: filterStringSchema.optional().describe('Short relation code/label, e.g. "Lampdirect".'),
-        emailAddress: filterStringSchema.optional().describe('Email address.'),
-        vatNumber: filterStringSchema.optional().describe('VAT number (btw-nummer).'),
-        companyRegistrationNumber: filterStringSchema
+        code: z.string().max(30).optional().describe('Short relation code/label, e.g. "Lampdirect".'),
+        emailAddress: z.string().max(150).optional().describe('Email address.'),
+        vatNumber: z.string().max(50).optional().describe('VAT number (btw-nummer).'),
+        companyRegistrationNumber: z
+          .string()
+          .max(50)
           .optional()
           .describe('KvK / company registration number (numeric).'),
-        iban: filterStringSchema.optional().describe('IBAN.'),
-        bic: filterStringSchema.optional().describe('BIC.'),
-        address: filterStringSchema.optional().describe('Street address.'),
-        postalCode: filterStringSchema.optional().describe('Postal code.'),
-        city: filterStringSchema.optional().describe('City.'),
-        country: filterStringSchema.optional().describe('Country.'),
-        phoneNumber: filterStringSchema.optional().describe('Phone number.'),
-        website: filterStringSchema.optional().describe('Website.'),
-        note: longTextSchema.optional().describe('Free-text note.'),
+        iban: z.string().max(50).optional().describe('IBAN.'),
+        bic: z.string().max(20).optional().describe('BIC.'),
+        address: z.string().max(150).optional().describe('Street address.'),
+        postalCode: z.string().max(50).optional().describe('Postal code.'),
+        city: z.string().max(50).optional().describe('City.'),
+        country: z.string().max(50).optional().describe('Country.'),
+        phoneNumber: z.string().max(50).optional().describe('Phone number.'),
+        website: z.string().max(50).optional().describe('Website.'),
+        note: relationNoteSchema.optional().describe('Free-text note.'),
         ledgerId: z
           .number()
           .int()

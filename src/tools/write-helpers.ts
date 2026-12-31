@@ -154,7 +154,7 @@ export async function resolveSingleLedger(
   category: string,
   label: string,
 ): Promise<number> {
-  const ledgers = await client.paginate<{ id: number }>('/ledger', { administration, query: { category } });
+  const { items: ledgers } = await client.paginate<{ id: number }>('/ledger', { administration, query: { category } });
   if (ledgers.length === 1) return ledgers[0]!.id;
   throw new Error(
     `Could not auto-resolve the ${label} ledger (found ${ledgers.length} ${category} ledgers). ` +

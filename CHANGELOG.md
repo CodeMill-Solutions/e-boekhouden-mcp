@@ -14,6 +14,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the same way startup does. Invalid input leaves the in-memory map unchanged
   and returns a generic error without paths or file contents.
 - List tools cap `maxItems` at 1000; `paginate()` clamps to the same ceiling.
+  List tools accept `offset` and report `truncated` / `nextOffset` so rows past
+  the first 1000 stay reachable.
+- Startup skips invalid credentials-file entries with a stderr warning and
+  treats an oversized or unreadable file as a warning. `reload_credentials`
+  stays strict and fails if the file disappears after it was loaded.
+- Input caps follow the OpenAPI spec where it declares `maxLength`/`maxItems`
+  (invoice `text` 35000, relation `note` 40000, items/rows 500). Fields with
+  no spec limit keep a generous cap.
+- Sale and mutation VAT enums include the Belgian codes from the API
+  documentation (`BE_21_VERK`, `BE_6_VERK`, `BE_IC_VERK`, …).
 - Raw API error bodies are no longer copied into tool errors (HTTP status and
   structured `code`/`message` are kept).
 - `create_sales_invoice` `vatCode` is limited to sale VAT codes. Write and

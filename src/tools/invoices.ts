@@ -2,7 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
-import { administrationSchema, filterStringSchema, maxItemsSchema, shortStringSchema } from './schemas.js';
+import {
+  administrationSchema,
+  filterStringSchema,
+  maxItemsSchema,
+  offsetSchema,
+  shortStringSchema,
+} from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register invoice (verkoopfacturen) read tools — the invoicing module, as
@@ -25,16 +32,18 @@ export function registerInvoiceTools(server: McpServer, client: EboekhoudenClien
         relationId: z.number().int().optional().describe('Filter by relation id.'),
         date: shortStringSchema.optional().describe('Filter by invoice date (YYYY-MM-DD).'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, invoiceNumber, relationId, date, maxItems }) =>
+    async ({ administration, invoiceNumber, relationId, date, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/invoice', {
+        const page = await client.paginate('/invoice', {
           administration,
           query: { invoiceNumber, relationId, date },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, invoices: items });
+        return ok(listPayload('invoices', page));
       }),
   );
 

@@ -12,7 +12,14 @@ import {
   targetsDefaultAdministration,
   envInt,
 } from './write-helpers.js';
-import { administrationSchema, invoiceNumberSchema, longTextSchema, MAX_LINE_ITEMS } from './schemas.js';
+import {
+  administrationSchema,
+  invoiceNumberSchema,
+  mutationDescriptionSchema,
+  mutationRowDescriptionSchema,
+  paymentReferenceSchema,
+  MAX_LINE_ITEMS,
+} from './schemas.js';
 import { SALE_VAT_CODES, VAT_CODES, type VatCode } from './vat-codes.js';
 
 /**
@@ -54,7 +61,7 @@ function mutationRowSchema(
     ledgerId: z.number().int().describe(ledgerHint),
     vatCode: z.enum(vatCodes).describe(vatHint),
     amount: z.number().describe('Line amount, inclusive or exclusive of VAT per `inExVat`.'),
-    description: longTextSchema.optional().describe('Optional line description.'),
+    description: mutationRowDescriptionSchema.optional().describe('Optional line description.'),
     vatAmount: z
       .number()
       .optional()
@@ -107,7 +114,7 @@ function registerMoneyMutationTool(server: McpServer, client: EboekhoudenClient,
           .min(1)
           .max(MAX_LINE_ITEMS)
           .describe(spec.rowsHint),
-        description: longTextSchema.optional().describe('Optional mutation description.'),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         relationId: z.number().int().optional().describe('Optional relation id (usually omitted).'),
         confirm: z
           .boolean()
@@ -154,7 +161,7 @@ async function assertSalesInvoiceNumberFree(
   administration: string | undefined,
   invoiceNumber: string,
 ): Promise<void> {
-  const existing = await client.paginate<{ id: number; date?: string }>('/mutation', {
+  const { items: existing } = await client.paginate<{ id: number; date?: string }>('/mutation', {
     administration,
     query: { invoiceNumber, type: SALES_MUTATION_TYPE },
   });
@@ -246,14 +253,14 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
           .min(1)
           .max(MAX_LINE_ITEMS)
           .describe('One or more cost lines making up the invoice.'),
-        description: longTextSchema.optional().describe('Optional mutation description.'),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         termOfPayment: z.number().int().optional().describe('Payment term in days. Omit to take it from the relation.'),
         termOfPaymentDefault: z
           .number()
           .int()
           .optional()
           .describe('Fallback term (days) when `termOfPayment` is omitted AND the relation has none set.'),
-        paymentReference: invoiceNumberSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
+        paymentReference: paymentReferenceSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
         confirm: z
           .boolean()
           .optional()
@@ -365,13 +372,13 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
           .min(1)
           .max(MAX_LINE_ITEMS)
           .describe('One or more revenue lines making up the invoice.'),
-        description: longTextSchema.optional().describe('Optional mutation description.'),
+        description: mutationDescriptionSchema.optional().describe('Optional mutation description.'),
         termOfPayment: z
           .number()
           .int()
           .optional()
           .describe('Payment term in days. Omit to take it from the relation (else 14).'),
-        paymentReference: invoiceNumberSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
+        paymentReference: paymentReferenceSchema.optional().describe('Optional payment reference (betalingskenmerk).'),
         confirm: z
           .boolean()
           .optional()
@@ -474,7 +481,7 @@ export function registerMutationWriteTools(server: McpServer, client: Eboekhoude
           .int()
           .optional()
           .describe('Counter account: creditor (sent) or debtor (received). Auto-resolved when omitted.'),
-        description: longTextSchema.optional().describe('Optional description (default "Betaling").'),
+        description: mutationDescriptionSchema.optional().describe('Optional description (default "Betaling").'),
         confirm: z
           .boolean()
           .optional()

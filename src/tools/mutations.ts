@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
-import { administrationSchema, filterStringSchema, maxItemsSchema } from './schemas.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema, offsetSchema } from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register mutation (mutaties / boekingen) read tools — the core ledger
@@ -50,21 +51,23 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
         invoiceNumber: filterStringSchema.optional().describe('Filter by invoice number.'),
         description: filterStringSchema.optional().describe('Filter by (partial) description.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, type, invoiceNumber, description, maxItems }) =>
+    async ({ administration, type, invoiceNumber, description, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate<Record<string, unknown>>('/mutation', {
+        const page = await client.paginate<Record<string, unknown>>('/mutation', {
           administration,
           query: { type, invoiceNumber, description },
           maxItems,
+          offset,
         });
         // Annotate each row with a human-readable type label.
-        const mutations = items.map((m) => {
+        const mutations = page.items.map((m) => {
           const t = typeof m['type'] === 'number' ? (m['type'] as number) : undefined;
           return t && MUTATION_TYPE_LABELS[t] ? { ...m, typeLabel: MUTATION_TYPE_LABELS[t] } : m;
         });
-        return ok({ count: mutations.length, mutations });
+        return ok(listPayload('mutations', { ...page, items: mutations }));
       }),
   );
 
@@ -100,16 +103,18 @@ export function registerMutationTools(server: McpServer, client: EboekhoudenClie
         administration: administrationSchema,
         invoiceNumber: filterStringSchema.optional().describe('Filter by invoice number.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, credDeb, invoiceNumber, maxItems }) =>
+    async ({ administration, credDeb, invoiceNumber, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/mutation/invoice/outstanding', {
+        const page = await client.paginate('/mutation/invoice/outstanding', {
           administration,
           query: { credDeb, invoiceNumber },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, outstanding: items });
+        return ok(listPayload('outstanding', page));
       }),
   );
 }

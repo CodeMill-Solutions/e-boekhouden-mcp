@@ -2,7 +2,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
-import { administrationSchema, filterStringSchema, maxItemsSchema } from './schemas.js';
+import { administrationSchema, filterStringSchema, maxItemsSchema, offsetSchema } from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register relation (relaties) read tools.
@@ -32,16 +33,18 @@ export function registerRelationTools(server: McpServer, client: EboekhoudenClie
         contact: filterStringSchema.optional().describe('Filter by contact person.'),
         city: filterStringSchema.optional().describe('Filter by city.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, code, type, email, name, contact, city, maxItems }) =>
+    async ({ administration, code, type, email, name, contact, city, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/relation', {
+        const page = await client.paginate('/relation', {
           administration,
           query: { code, type, email, name, contact, city },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, relations: items });
+        return ok(listPayload('relations', page));
       }),
   );
 

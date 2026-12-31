@@ -2,7 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { EboekhoudenClient } from '../eboekhouden-client.js';
 import { ok, guard } from './result.js';
-import { administrationSchema, filterStringSchema, maxItemsSchema, shortStringSchema } from './schemas.js';
+import {
+  administrationSchema,
+  ledgerFilterSchema,
+  maxItemsSchema,
+  offsetSchema,
+  shortStringSchema,
+} from './schemas.js';
+import { listPayload } from './list-result.js';
 
 /**
  * Register ledger (grootboekrekening) read tools.
@@ -27,21 +34,23 @@ export function registerLedgerTools(server: McpServer, client: EboekhoudenClient
         'or category and is auto-paginated. Calls GET /v1/ledger.',
       inputSchema: {
         administration: administrationSchema,
-        code: filterStringSchema.optional().describe('Filter by exact ledger code.'),
-        category: filterStringSchema
+        code: ledgerFilterSchema.optional().describe('Filter by exact ledger code.'),
+        category: ledgerFilterSchema
           .optional()
           .describe('Filter by category, e.g. BAL (balance), VW (P&L), FIN, DEB, CRED.'),
         maxItems: maxItemsSchema,
+        offset: offsetSchema,
       },
     },
-    async ({ administration, code, category, maxItems }) =>
+    async ({ administration, code, category, maxItems, offset }) =>
       guard(async () => {
-        const items = await client.paginate('/ledger', {
+        const page = await client.paginate('/ledger', {
           administration,
           query: { code, category },
           maxItems,
+          offset,
         });
-        return ok({ count: items.length, ledgers: items });
+        return ok(listPayload('ledgers', page));
       }),
   );
 

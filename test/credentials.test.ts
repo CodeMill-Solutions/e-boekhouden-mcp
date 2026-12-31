@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -9,6 +9,7 @@ import {
   EboekhoudenClient,
   loadCredentialsFile,
   parseCredentialsJson,
+  parseCredentialsJsonLenient,
   resolveCredentials,
   resolveCredentialsForReload,
 } from '../src/eboekhouden-client.js';
@@ -41,12 +42,27 @@ describe('credentials file loading', () => {
     assert.equal(map.get('demo')?.source, 'codemill');
   });
 
-  it('rejects non-object JSON, arrays, and entries without a string apiToken', () => {
+  it('strict parse rejects non-object JSON, arrays, and entries without a string apiToken', () => {
     assert.throws(() => parseCredentialsJson('[]'), CredentialsFileError);
     assert.throws(() => parseCredentialsJson('"nope"'), CredentialsFileError);
     assert.throws(() => parseCredentialsJson('{'), CredentialsFileError);
     assert.throws(() => parseCredentialsJson(JSON.stringify({ demo: { apiToken: 1 } })), CredentialsFileError);
     assert.throws(() => parseCredentialsJson(JSON.stringify({ demo: 'token' })), CredentialsFileError);
+  });
+
+  it('startup parse skips invalid entries the old loader ignored', () => {
+    const { map, warnings } = parseCredentialsJsonLenient(
+      JSON.stringify({
+        demo: { apiToken: 'tok' },
+        empty: { apiToken: '' },
+        _comment: 'not an object',
+        badSource: { apiToken: 'x', source: null },
+        ['x'.repeat(101)]: { apiToken: 'too-long-label' },
+      }),
+    );
+    assert.equal(map.get('demo')?.apiToken, 'tok');
+    assert.equal(map.size, 1);
+    assert.equal(warnings.length, 4);
   });
 
   it('does not read a caller-supplied path; only the configured file is used', () => {
@@ -62,34 +78,56 @@ describe('credentials file loading', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('rejects a directory, an oversized file, and invalid JSON without throwing path details', () => {
+  it('startup treats a directory, oversized file, and invalid JSON as warnings', () => {
     const dir = tempDir();
     process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = dir;
-    assert.throws(
-      () => loadCredentialsFile(),
-      (err: unknown) => {
-        assert.ok(err instanceof CredentialsFileError);
-        assert.equal(String(err.message).includes(dir), false);
-        return true;
-      },
-    );
+    const asDir = loadCredentialsFile();
+    assert.equal(asDir.found, false);
+    assert.ok(asDir.warnings.length > 0);
+    assert.equal(asDir.warnings.join(' ').includes(dir), false);
 
     const huge = join(dir, 'huge.json');
     writeFileSync(huge, 'x'.repeat(CREDENTIALS_FILE_MAX_BYTES + 1));
     process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = huge;
-    assert.throws(() => loadCredentialsFile(), CredentialsFileError);
+    const oversized = loadCredentialsFile();
+    assert.equal(oversized.found, false);
+    assert.ok(oversized.warnings.some((w) => w.includes('size cap')));
 
     const bad = join(dir, 'bad.json');
     writeFileSync(bad, 'root:x:0:0:root:/root:/bin/bash\n');
     process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = bad;
-    assert.throws(
-      () => loadCredentialsFile(),
-      (err: unknown) => {
-        assert.ok(err instanceof CredentialsFileError);
-        assert.equal(String((err as Error).message).includes('root:'), false);
-        return true;
-      },
-    );
+    const invalid = loadCredentialsFile();
+    assert.equal(invalid.found, false);
+    assert.equal(invalid.warnings.join(' ').includes('root:'), false);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('strict load still rejects a directory, oversized file, and invalid JSON', () => {
+    const dir = tempDir();
+    process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = dir;
+    assert.throws(() => loadCredentialsFile({ strict: true }), CredentialsFileError);
+
+    const huge = join(dir, 'huge.json');
+    writeFileSync(huge, 'x'.repeat(CREDENTIALS_FILE_MAX_BYTES + 1));
+    process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = huge;
+    assert.throws(() => loadCredentialsFile({ strict: true }), CredentialsFileError);
+
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, 'not-json');
+    process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = bad;
+    assert.throws(() => loadCredentialsFile({ strict: true }), CredentialsFileError);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('startup still merges the env token when the credentials file is unreadable', () => {
+    const dir = tempDir();
+    process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = dir;
+    process.env['EBOEKHOUDEN_API_TOKEN'] = 'env-token';
+    process.env['EBOEKHOUDEN_ADMINISTRATION'] = 'default';
+    const resolved = resolveCredentials();
+    assert.equal(resolved.map.get('default')?.apiToken, 'env-token');
+    assert.equal(resolved.fileFound, false);
+    assert.ok(resolved.warnings.length > 0);
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -123,7 +161,7 @@ describe('reload_credentials merge and wipe protection', () => {
     const client = new EboekhoudenClient('demo', resolveCredentials().map);
     writeFileSync(configured, 'not-json');
 
-    assert.throws(() => resolveCredentialsForReload(), CredentialsFileError);
+    assert.throws(() => resolveCredentialsForReload(client.credentialsFileState()), CredentialsFileError);
     assert.equal(client.getCredentials('demo')?.apiToken, 'live-token');
     assert.equal(client.credentialsCount, 1);
     rmSync(dir, { recursive: true, force: true });
@@ -135,6 +173,33 @@ describe('reload_credentials merge and wipe protection', () => {
     process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = join(dir, 'missing.json');
     delete process.env['EBOEKHOUDEN_API_TOKEN'];
     assert.throws(() => resolveCredentialsForReload(), CredentialsFileError);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('fails reload when the file disappears but file administrations are still live', () => {
+    const dir = tempDir();
+    const configured = join(dir, 'credentials.json');
+    writeFileSync(
+      configured,
+      JSON.stringify({
+        acme: { apiToken: 'acme-token' },
+        demo: { apiToken: 'demo-token' },
+      }),
+    );
+    process.env['EBOEKHOUDEN_CREDENTIALS_FILE'] = configured;
+    process.env['EBOEKHOUDEN_API_TOKEN'] = 'env-token';
+    process.env['EBOEKHOUDEN_ADMINISTRATION'] = 'default';
+
+    const startup = resolveCredentials();
+    const client = new EboekhoudenClient(startup.defaultAdministration, startup.map, {
+      fileFound: startup.fileFound,
+      fileLabels: startup.fileLabels,
+    });
+    unlinkSync(configured);
+
+    assert.throws(() => resolveCredentialsForReload(client.credentialsFileState()), CredentialsFileError);
+    assert.equal(client.getCredentials('acme')?.apiToken, 'acme-token');
+    assert.equal(client.getCredentials('demo')?.apiToken, 'demo-token');
     rmSync(dir, { recursive: true, force: true });
   });
 });

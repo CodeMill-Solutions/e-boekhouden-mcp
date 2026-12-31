@@ -48,7 +48,7 @@ async function counterAccountWarning(
   let existing = '';
   if (writesEnabled()) {
     try {
-      const ledgers = await client.paginate<{ id: number; code?: string; description?: string }>('/ledger', {
+      const { items: ledgers } = await client.paginate<{ id: number; code?: string; description?: string }>('/ledger', {
         administration,
         query: { category },
       });
