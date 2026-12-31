@@ -609,7 +609,7 @@ export class EboekhoudenClient {
     const all: T[] = [];
     let offset = startOffset;
     let lastPageFull = false;
-    let totalCount: number | undefined;
+    let lastPageOverflowed = false;
 
     while (all.length < maxItems) {
       const page = await this.request<ListResponse<T>>({
@@ -618,16 +618,20 @@ export class EboekhoudenClient {
         query: { ...options.query, limit, offset },
       });
       const items = page?.items ?? [];
-      if (typeof page?.count === 'number') totalCount = page.count;
       const room = maxItems - all.length;
       all.push(...items.slice(0, room));
       lastPageFull = items.length >= limit;
-      if (items.length < limit || items.length > room) break;
+      lastPageOverflowed = items.length > room;
+      if (items.length < limit || lastPageOverflowed) break;
       offset += limit;
     }
 
     const nextOffset = startOffset + all.length;
-    const truncated = totalCount !== undefined ? nextOffset < totalCount : all.length >= maxItems && lastPageFull;
+    // Do not use page.count: the spec describes it as the number of retrieved
+    // items, not the total. Rows remain when the last page overflowed the cap
+    // or the cap was reached on a full page. An exact multiple of the page
+    // size costs one extra empty call.
+    const truncated = lastPageOverflowed || (all.length >= maxItems && lastPageFull);
 
     return {
       items: all,

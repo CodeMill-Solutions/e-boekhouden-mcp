@@ -15,7 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and returns a generic error without paths or file contents.
 - List tools cap `maxItems` at 1000; `paginate()` clamps to the same ceiling.
   List tools accept `offset` and report `truncated` / `nextOffset` so rows past
-  the first 1000 stay reachable.
+  the first 1000 stay reachable. Completeness is inferred from page size, not
+  from the API `count` field.
 - Startup skips invalid credentials-file entries with a stderr warning and
   treats an oversized or unreadable file as a warning. `reload_credentials`
   stays strict and fails if the file disappears after it was loaded.
